@@ -3,6 +3,12 @@
 **Course:** CS 401 Computer Security - MSA University, Fall 2026
 **Team (2 students):** Marwan Ismail, _<partner name>_
 
+> **Current build - "break the cipher" proof of concept.** The app now sends every voice message with a
+> **deliberately weak 256-bit RSA** key wrapping an **AES-128** key (no HMAC, no signature), and the MITM
+> laptop **factors the key with yafu and decrypts the intercepted voice** (see *Weak RSA mode* below and
+> `docs/LIVE_RUN_GUIDE.md`). The original **three-layer** design described next remains in the code as a
+> library (`crypto_layers.py`) and its tests, but the running app uses only the weak mode.
+
 ## What is this project?
 
 A Python system that sends a ~1 minute **voice message** between laptops over a network, protected by
@@ -33,7 +39,9 @@ Each direction uses its own session keys, so a packet cannot be reflected back a
 
 ```
 securevoice/
-  crypto_layers.py   the 3 layers: RSA handshake, AES-256-CBC, HMAC-SHA256
+  crypto_layers.py   the 3 layers (library): RSA handshake, AES-256-CBC, HMAC-SHA256
+  weakrsa.py         weak RSA-256 proof of concept (textbook RSA + PKCS#1 v1.5, AES-128 wrap)
+  factor.py          MITM factoring: yafu if present, else a small built-in fallback
   protocol.py        length-prefixed TCP frames
   node.py            listener + sender, full duplex
   audio.py           record / play / test-tone WAV
@@ -101,35 +109,39 @@ python -m securevoice.selftest       # 3-node self-test incl. every attack
 
 Full walkthrough for each of the three people: **[docs/LIVE_RUN_GUIDE.md](docs/LIVE_RUN_GUIDE.md)**.
 
-In short: Laptops 1 and 3 generate keys in the GUI, swap `*_public.pem` files and compare
-fingerprints aloud. Laptop 2 starts the MITM relay and manually enters the IP addresses for Laptops 1
-and 3 (on Windows, run `ipconfig` on each laptop to find its IPv4 address). Laptop 1 sends to
-`<Laptop 2 IP>:12347` and Laptop 3 sends to `<Laptop 2 IP>:12348`; the MITM forwards each to
-the other laptop and attacks in the selected mode (pass, tamper, replay, inject, key swap, drop).
+In short: nothing to set up on the endpoints (no keys, no passphrase). Laptop 2 starts the MITM relay and
+enters the IP addresses for Laptops 1 and 3 (run `ipconfig` on each laptop to find its IPv4 address).
+Laptop 1 sends to `<Laptop 2 IP>:12347` and Laptop 3 sends to `<Laptop 2 IP>:12348`; the MITM forwards each
+to the other laptop, then **Decrypt message** factors the weak RSA key and recovers the voice. Put **yafu**
+next to `SecureVoice.exe` on Laptop 2 for a real 256-bit key.
 
-### Security modes (on each endpoint)
+### Weak RSA mode (what the running app does)
 
-Each endpoint picks one of two modes, under *Security* (both laptops must choose the same one):
+Every message uses the breakable scheme — there are **no keys to set up and no passphrase**:
 
-- **Full · 3 layers** (default) — RSA-2048 key exchange + AES-256-CBC + HMAC-SHA256. Every attack is
-  detected and rejected.
-- **AES only · 1 layer** — just AES-256-CBC, with the key derived from a shared passphrase (PBKDF2);
-  no RSA and no HMAC. The message stays secret from an eavesdropper, but there is no integrity or
-  authenticity, so a man in the middle can tamper, inject or replay **undetected**. This mode exists to
-  show, side by side, why the three layers are needed. From the CLI: `--mode aes --passphrase "<words>"`.
+1. The receiver generates a fresh **256-bit RSA** keypair and sends the public `(n, e)` on the wire.
+2. The sender wraps a random **AES-128** key with `(n, e)` (PKCS#1 v1.5) and sends the voice as
+   **AES-128-CBC** (no HMAC, no signature).
+3. The **MITM** captures `(n, e)`, the wrapped key and the ciphertext, **factors `n` with yafu** to get the
+   private key, unwraps the AES key, and **decrypts the voice**.
 
-## MITM attacks
+Laptop 2 needs the **yafu** binary next to `SecureVoice.exe` (or on PATH) to factor a real 256-bit key; a
+small built-in factorer covers tiny keys (used by the self-test). From the CLI: endpoints default to
+`--mode weakrsa`; on the MITM, `python -m securevoice.mitm --laptop1 <IP> --laptop3 <IP>` then type `decrypt`.
 
-| Mode / action | Kind | What happens | Result at destination |
-|---|---|---|---|
-| pass + Analyze | passive | entropy, chi-square, repeated blocks, size leak, ciphertext played as audio | nothing learned except size/timing |
-| Brute force | passive | known-plaintext ("RIFF....WAVE") AES-256 key search | ~10^64 years |
-| tamper | active | flip 1 bit in the ciphertext | IntegrityError |
-| replay | active | send the same packet twice | ReplayError (1 copy kept) |
-| inject | active | add a forged packet | IntegrityError |
-| keyswap | active | replace the handshake with MITM keys | HandshakeError |
-| Replay session | active | replay a recorded handshake on a new connection | HandshakeError |
-| drop | active | swallow packets | message lost (DoS, cannot be prevented by crypto) |
+## MITM actions
+
+| Action | Kind | What happens |
+|---|---|---|
+| **Decrypt message** | break | factor the weak 256-bit modulus (yafu) → recover the AES-128 key → **decrypt and play the intercepted voice** |
+| Analyze traffic | passive | entropy, chi-square, repeated blocks, size leak, ciphertext played as audio — plain eavesdropping reads nothing |
+| Brute force | passive | known-plaintext AES key search (shows AES itself is not the weak point) |
+| tamper / inject / replay | active | with no HMAC these are accepted undetected (another consequence of the weak design) |
+| drop | active | message lost (denial of service) |
+
+The three-layer library (`crypto_layers.py`) still provides the full RSA-2048 + AES-256 + HMAC design and
+its attacks (handshake, tamper-rejected, replay-rejected, key-swap-rejected); the tests exercise it, and the
+earlier IEEE paper and slides describe it.
 
 ## Roadmap
 
@@ -144,7 +156,9 @@ Each endpoint picks one of two modes, under *Security* (both laptops must choose
 - [x] Integration tests (20 cases, incl. 3-node source → MITM → destination)
 - [x] MITM laptop: passive attack (sniffing, statistics, pattern, brute force, traffic analysis)
 - [x] MITM laptop: active attack (tamper, replay, inject, key swap, session replay, drop)
-- [x] Selectable security: full 3 layers vs single AES-only layer (passphrase), for comparison
+- [x] Selectable security (earlier build): full 3 layers vs single AES-only layer
+- [x] Weak RSA-256 proof-of-concept mode (AES-128 wrap) — current app behaviour
+- [x] MITM factors the weak key with yafu and decrypts the intercepted voice
 - [ ] Final test on 3 laptops with 1 minute voice messages (see docs/LIVE_RUN_GUIDE.md)
 - [x] PowerPoint (10 slides) and IEEE-format paper (fill in live results + partner name)
 - [ ] Submit 2 days before the discussion

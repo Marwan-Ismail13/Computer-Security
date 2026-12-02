@@ -13,17 +13,20 @@ import time
 from pathlib import Path
 from typing import Callable
 
+from . import weakrsa
 from .crypto_layers import (SALT_LEN, AesOnlyReceiver, AesOnlySender, CryptoError,
                             IntegrityError, ReplayError, SecureReceiver,
                             SecureSender, accept_handshake, create_handshake,
                             derive_key_from_passphrase)
-from .protocol import (AES_HELLO, CHALLENGE, HANDSHAKE, MESSAGE, ConnectionClosed,
-                       ProtocolError, read_frame, write_frame)
+from .protocol import (AES_HELLO, CHALLENGE, HANDSHAKE, MESSAGE, WEAK_HELLO,
+                       WEAK_WRAP, ConnectionClosed, ProtocolError, read_frame,
+                       write_frame)
 
 CHALLENGE_LEN = 16
 
 FULL = "full"          # three layers: RSA + AES + HMAC
 AES_ONLY = "aes"       # single layer: AES-256-CBC with a passphrase-derived key
+WEAK_RSA = "weakrsa"   # proof of concept: weak RSA-256 wraps an AES-128 key (breakable by the MITM)
 
 
 class Node:
@@ -31,11 +34,14 @@ class Node:
                  listen_port: int = 12347, inbox: str | Path = "inbox",
                  on_message: Callable[[Path, bytes], None] | None = None,
                  on_event: Callable[[str], None] | None = None,
-                 mode: str = FULL, passphrase: str = ""):
+                 mode: str = FULL, passphrase: str = "", weak_bits: int = 256,
+                 weak_close: bool = False):
         self._private = my_private
         self._peer_public = peer_public
-        self.mode = mode                 # FULL or AES_ONLY; chosen in the GUI
+        self.mode = mode                 # FULL, AES_ONLY or WEAK_RSA; chosen in the GUI
         self.passphrase = passphrase     # used only in AES_ONLY mode
+        self.weak_bits = weak_bits       # modulus size for WEAK_RSA mode
+        self.weak_close = weak_close     # close primes = Fermat-factorable without yafu (tests)
         self._host, self._port_req = listen_host, listen_port
         self._inbox = Path(inbox)
         self._on_message = on_message or (lambda path, data: None)
@@ -80,21 +86,32 @@ class Node:
         with conn:
             conn.settimeout(60)
             try:
-                challenge = os.urandom(CHALLENGE_LEN)
-                write_frame(conn, CHALLENGE, challenge)
-                ftype, first = read_frame(conn)
-                if ftype == HANDSHAKE:                        # full 3-layer mode
-                    keys = accept_handshake(first, self._private, self._peer_public, challenge)
-                    receiver = SecureReceiver(keys)
-                    self._on_event(f"handshake OK with {who} (3-layer mode)")
-                elif ftype == AES_HELLO:                      # single-layer AES-only mode
-                    if len(first) != SALT_LEN:
-                        raise ProtocolError("bad AES_HELLO salt length")
-                    key = derive_key_from_passphrase(self.passphrase, first)
-                    receiver = AesOnlyReceiver(key)
-                    self._on_event(f"AES-only session with {who} (1-layer mode, no integrity check)")
+                if self.mode == WEAK_RSA:                     # weak RSA-256 proof of concept
+                    wk = weakrsa.generate(self.weak_bits, close=self.weak_close)
+                    write_frame(conn, WEAK_HELLO, weakrsa.serialize_public(wk.n, wk.e))
+                    ftype, wrapped = read_frame(conn)
+                    if ftype != WEAK_WRAP:
+                        raise ProtocolError("expected WEAK_WRAP frame")
+                    aes_key = weakrsa.unwrap(wrapped, wk.n, wk.d)
+                    receiver = AesOnlyReceiver(aes_key)
+                    self._on_event(f"weak-RSA session with {who} ({wk.bits}-bit modulus wrapping "
+                                   "an AES-128 key, no integrity - breakable)")
                 else:
-                    raise ProtocolError("expected HANDSHAKE or AES_HELLO frame")
+                    challenge = os.urandom(CHALLENGE_LEN)
+                    write_frame(conn, CHALLENGE, challenge)
+                    ftype, first = read_frame(conn)
+                    if ftype == HANDSHAKE:                    # full 3-layer mode
+                        keys = accept_handshake(first, self._private, self._peer_public, challenge)
+                        receiver = SecureReceiver(keys)
+                        self._on_event(f"handshake OK with {who} (3-layer mode)")
+                    elif ftype == AES_HELLO:                  # single-layer AES-only mode
+                        if len(first) != SALT_LEN:
+                            raise ProtocolError("bad AES_HELLO salt length")
+                        key = derive_key_from_passphrase(self.passphrase, first)
+                        receiver = AesOnlyReceiver(key)
+                        self._on_event(f"AES-only session with {who} (1-layer mode, no integrity check)")
+                    else:
+                        raise ProtocolError("expected HANDSHAKE or AES_HELLO frame")
                 while True:
                     try:
                         ftype, payload = read_frame(conn)
@@ -129,15 +146,20 @@ class Node:
         """Connect, run the handshake, send one encrypted message."""
         with socket.create_connection((host, port), timeout=timeout) as s:
             s.settimeout(60)
-            ftype, challenge = read_frame(s)
-            if ftype != CHALLENGE:
-                raise ProtocolError("expected CHALLENGE frame")
-            if self.mode == AES_ONLY:                         # single layer: AES only
+            ftype, first = read_frame(s)
+            if ftype == WEAK_HELLO:                           # weak RSA-256 proof of concept
+                n, e = weakrsa.deserialize_public(first)
+                aes_key = os.urandom(weakrsa.AES128_KEY_LEN)
+                write_frame(s, WEAK_WRAP, weakrsa.wrap(aes_key, n, e))
+                write_frame(s, MESSAGE, AesOnlySender(aes_key).encrypt(data))
+            elif ftype != CHALLENGE:
+                raise ProtocolError("expected CHALLENGE or WEAK_HELLO frame")
+            elif self.mode == AES_ONLY:                       # single layer: AES only
                 salt = os.urandom(SALT_LEN)
                 key = derive_key_from_passphrase(self.passphrase, salt)
                 write_frame(s, AES_HELLO, salt)
                 write_frame(s, MESSAGE, AesOnlySender(key).encrypt(data))
             else:                                             # full three layers
-                keys, hs = create_handshake(self._private, self._peer_public, challenge)
+                keys, hs = create_handshake(self._private, self._peer_public, first)
                 write_frame(s, HANDSHAKE, hs)
                 write_frame(s, MESSAGE, SecureSender(keys).encrypt(data))

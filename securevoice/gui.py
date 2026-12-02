@@ -29,7 +29,7 @@ from PIL import Image
 from . import audio, icons
 from .crypto_layers import (fingerprint, generate_rsa_keypair, load_private_key,
                             load_public_key, save_private_key, save_public_key)
-from .node import AES_ONLY, FULL, Node
+from .node import AES_ONLY, FULL, WEAK_RSA, Node
 from .paths import (captures_dir, data_dir, inbox_dir, keys_dir, open_folder,
                     settings_file)
 
@@ -288,84 +288,41 @@ class EndpointView(View):
 
     # ---- layout
     def _sidebar(self, cfg):
-        s = self.side_section(2, "Identity")
-        field_label(s, self.f, "This laptop").grid(row=0, column=0, sticky="w")
-        self.e_name = entry(s, self.f, "laptop1", cfg.get("name", ""))
-        self.e_name.grid(row=1, column=0, sticky="ew", pady=(4, 8))
-        row = ctk.CTkFrame(s, fg_color="transparent")
-        row.grid(row=2, column=0, sticky="ew")
-        row.columnconfigure((0, 1), weight=1)
-        self.b_keys = button(row, self.f, "Generate keys", self._gen_keys, height=32)
-        self.b_keys.grid(row=0, column=0, sticky="ew", padx=(0, 4))
-        button(row, self.f, "Export public", self._export_pub, height=32).grid(row=0, column=1, sticky="ew", padx=(4, 0))
-
-        fp = self.side_section(4, "Fingerprints")
-        field_label(fp, self.f, "Mine").grid(row=0, column=0, sticky="w")
-        self.l_fp_me = ctk.CTkLabel(fp, text="—", font=self.f.mono_small, text_color=TEXT, justify="left",
-                                    anchor="w", fg_color=FIELD, corner_radius=8)
-        self.l_fp_me.grid(row=1, column=0, sticky="ew", pady=(4, 10), ipady=6, ipadx=8)
-        field_label(fp, self.f, "Peer").grid(row=2, column=0, sticky="w")
-        self.l_fp_peer = ctk.CTkLabel(fp, text="—", font=self.f.mono_small, text_color=TEXT, justify="left",
-                                      anchor="w", fg_color=FIELD, corner_radius=8)
-        self.l_fp_peer.grid(row=3, column=0, sticky="ew", pady=(4, 6), ipady=6, ipadx=8)
-        ctk.CTkLabel(fp, text="Read both aloud with the other laptop.\nThey must match before you send.",
-                     font=self.f.tiny, text_color=MUTED, justify="left", anchor="w").grid(row=4, column=0, sticky="w")
-        self._show_my_fp()
+        s = self.side_section(2, "How this build works")
+        ctk.CTkLabel(s, text=("Proof-of-concept mode.\n\n"
+                              "Each message is encrypted with AES-128, and the AES key is wrapped with "
+                              "a deliberately weak 256-bit RSA key.\n\n"
+                              "There is no HMAC and no signature, so a man in the middle who captures the "
+                              "traffic can factor the RSA key and read the message.\n\n"
+                              "Nothing to set up: keys are generated automatically for each call."),
+                     font=self.f.small, text_color=MUTED, justify="left", anchor="w",
+                     wraplength=244).grid(row=0, column=0, sticky="w")
 
     def _main(self, cfg):
-        self.header("Secure voice messages", "RSA-2048 key transport  ·  AES-256-CBC  ·  HMAC-SHA256")
-
-        sec = Card(self.main, self.f, "Security", "Both laptops must choose the same option")
-        sec.grid(row=1, column=0, sticky="ew")
-        sb0 = sec.body
-        sb0.columnconfigure(1, weight=1)
-        self.sec = ctk.CTkSegmentedButton(sb0, values=[SEC_FULL, SEC_AES], font=self.f.button, height=34,
-                                          command=lambda _: self._on_mode(), selected_color=("#0d9488", "#0f766e"),
-                                          selected_hover_color=ACCENT_HOVER, unselected_color=FIELD,
-                                          unselected_hover_color=BORDER, fg_color=FIELD, text_color=TEXT)
-        self.sec.set(SEC_AES if cfg.get("mode", FULL) == AES_ONLY else SEC_FULL)
-        self.sec.grid(row=0, column=0, columnspan=2, sticky="w")
-        self.pass_wrap = ctk.CTkFrame(sb0, fg_color="transparent")
-        self.pass_wrap.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(10, 0))
-        self.pass_wrap.columnconfigure(1, weight=1)
-        field_label(self.pass_wrap, self.f, "Passphrase").grid(row=0, column=0, sticky="w", padx=(0, 10))
-        self.e_pass = entry(self.pass_wrap, self.f, "same words on both laptops", cfg.get("passphrase", ""), width=280)
-        self.e_pass.grid(row=0, column=1, sticky="ew")
-        self.sec_note = ctk.CTkLabel(sb0, text="", font=self.f.small, text_color=MUTED, anchor="w",
-                                     justify="left", wraplength=820)
-        self.sec_note.grid(row=2, column=0, columnspan=2, sticky="w", pady=(8, 0))
+        self.header("Voice messages", "Weak RSA-256 key exchange  ·  AES-128-CBC  ·  breakable on purpose")
 
         c = Card(self.main, self.f, "Connection")
-        c.grid(row=2, column=0, sticky="ew", pady=(14, 0))
+        c.grid(row=1, column=0, sticky="ew")
         b = c.body
-        b.columnconfigure(0, weight=3)
-        b.columnconfigure(1, weight=2)
-        field_label(b, self.f, "Peer public key").grid(row=0, column=0, sticky="w")
-        field_label(b, self.f, "Send to (IP)").grid(row=0, column=1, sticky="w", padx=(12, 0))
-        field_label(b, self.f, "Port").grid(row=0, column=2, sticky="w", padx=(12, 0))
-        field_label(b, self.f, "Listen").grid(row=0, column=3, sticky="w", padx=(12, 0))
-        pk = ctk.CTkFrame(b, fg_color="transparent")
-        pk.grid(row=1, column=0, sticky="ew", pady=(4, 0))
-        pk.columnconfigure(0, weight=1)
-        self.e_peer = entry(pk, self.f, "keys/laptop3_public.pem", cfg.get("peer_pub", ""))
-        self.e_peer.grid(row=0, column=0, sticky="ew")
-        self.b_import = button(pk, self.f, "Import…", self._import_peer, width=90)
-        self.b_import.grid(row=0, column=1, padx=(8, 0))
+        b.columnconfigure(0, weight=1)
+        field_label(b, self.f, "Send to (IP)").grid(row=0, column=0, sticky="w")
+        field_label(b, self.f, "Port").grid(row=0, column=1, sticky="w", padx=(12, 0))
+        field_label(b, self.f, "Listen").grid(row=0, column=2, sticky="w", padx=(12, 0))
         self.e_host = entry(b, self.f, "192.168.43.20", cfg.get("peer_host", ""))
-        self.e_host.grid(row=1, column=1, sticky="ew", padx=(12, 0), pady=(4, 0))
-        self.e_port = entry(b, self.f, "12347", str(cfg.get("peer_port", 12347)), width=84)
-        self.e_port.grid(row=1, column=2, padx=(12, 0), pady=(4, 0))
-        self.e_listen = entry(b, self.f, "12347", str(cfg.get("listen_port", 12347)), width=84)
-        self.e_listen.grid(row=1, column=3, padx=(12, 0), pady=(4, 0))
+        self.e_host.grid(row=1, column=0, sticky="ew", pady=(4, 0))
+        self.e_port = entry(b, self.f, "12347", str(cfg.get("peer_port", 12347)), width=90)
+        self.e_port.grid(row=1, column=1, padx=(12, 0), pady=(4, 0))
+        self.e_listen = entry(b, self.f, "12347", str(cfg.get("listen_port", 12347)), width=90)
+        self.e_listen.grid(row=1, column=2, padx=(12, 0), pady=(4, 0))
         self.b_start = button(b, self.f, "Start listening", self._start, primary=True, width=150)
-        self.b_start.grid(row=1, column=4, padx=(14, 0), pady=(4, 0))
+        self.b_start.grid(row=1, column=3, padx=(14, 0), pady=(4, 0))
 
         mid = ctk.CTkFrame(self.main, fg_color="transparent")
-        mid.grid(row=3, column=0, sticky="nsew", pady=14)
+        mid.grid(row=2, column=0, sticky="nsew", pady=14)
         mid.columnconfigure(0, weight=2, uniform="m")
         mid.columnconfigure(1, weight=3, uniform="m")
         mid.rowconfigure(0, weight=1)
-        self.main.rowconfigure(3, weight=1)
+        self.main.rowconfigure(2, weight=1)
 
         send = Card(mid, self.f, "Send")
         send.grid(row=0, column=0, sticky="nsew", padx=(0, 7))
@@ -396,7 +353,7 @@ class EndpointView(View):
         self.b_tone = button(sb, self.f, "Test tone", self._send_tone, state="disabled")
         self.b_tone.grid(row=5, column=1, sticky="ew", padx=(4, 0))
 
-        inbox = Card(mid, self.f, "Inbox", "Verified before it is decrypted")
+        inbox = Card(mid, self.f, "Inbox", "Decrypted on arrival (no integrity check)")
         inbox.grid(row=0, column=1, sticky="nsew", padx=(7, 0))
         tools = ctk.CTkFrame(inbox.head, fg_color="transparent")
         tools.grid(row=0, column=1, rowspan=2, sticky="e")
@@ -413,132 +370,33 @@ class EndpointView(View):
         self.empty.grid(row=0, column=0, pady=40)
 
         act = Card(self.main, self.f, "Activity")
-        act.grid(row=4, column=0, sticky="ew")
+        act.grid(row=3, column=0, sticky="ew")
         self.log = Log(act.body, self.f, height=96)
         self.log.pack(fill="both", expand=True)
-        self._on_mode()
-
-    # ---- security mode
-    def _mode(self) -> str:
-        return AES_ONLY if self.sec.get() == SEC_AES else FULL
-
-    def _on_mode(self):
-        aes = self._mode() == AES_ONLY
-        for w in self.pass_wrap.winfo_children():
-            try:
-                w.configure(state="normal" if aes else "disabled")
-            except Exception:
-                pass
-        if aes:
-            self.sec_note.configure(text="One layer: AES-256-CBC only, key from the passphrase. "
-                                         "No RSA, no HMAC — a tampered message is NOT detected (the demo contrast). "
-                                         "Keys below are not used.")
-        else:
-            self.sec_note.configure(text="Three layers: RSA-2048 key exchange, AES-256-CBC, HMAC-SHA256. "
-                                         "Every attack is detected and rejected.")
-
-    # ---- keys
-    def _laptop_name(self) -> str:
-        return self.e_name.get().strip()
-
-    def _show_my_fp(self):
-        try:
-            key = load_private_key(keys_dir() / f"{self._laptop_name()}_private.pem")
-            self.l_fp_me.configure(text=short_fp(fingerprint(key.public_key())))
-        except Exception:
-            self.l_fp_me.configure(text="—")
-
-    def _gen_keys(self):
-        name = self._laptop_name()
-        if not name:
-            return messagebox.showwarning(APP, "Type a name for this laptop first (for example laptop1).")
-        priv = keys_dir() / f"{name}_private.pem"
-        if priv.exists() and not messagebox.askyesno(APP, f"Keys for '{name}' already exist.\nReplace them?"):
-            return
-        key = generate_rsa_keypair()
-        save_private_key(key, priv)
-        save_public_key(key.public_key(), keys_dir() / f"{name}_public.pem")
-        save_settings({"name": name})
-        self._show_my_fp()
-        self.log.add(f"created keys for {name} in {keys_dir()}")
-        self.log.add("use 'Export public' and give that file to the other laptop (never the private key)")
-
-    def _export_pub(self):
-        pub = keys_dir() / f"{self._laptop_name()}_public.pem"
-        if not pub.exists():
-            return messagebox.showwarning(APP, "Generate keys first.")
-        dest = filedialog.asksaveasfilename(title="Save public key", initialfile=pub.name,
-                                            defaultextension=".pem", filetypes=[("Public key", "*.pem")])
-        if dest:
-            shutil.copyfile(pub, dest)
-            self.log.add(f"exported public key to {dest}")
-
-    def _import_peer(self):
-        p = filedialog.askopenfilename(title="Peer public key", filetypes=[("Public key", "*.pem")])
-        if not p:
-            return
-        try:
-            key = load_public_key(p)
-        except Exception as exc:
-            return messagebox.showerror(APP, f"That is not a valid public key:\n{exc}")
-        dest = keys_dir() / Path(p).name
-        if Path(p).resolve() != dest.resolve():
-            shutil.copyfile(p, dest)
-        self.e_peer.delete(0, "end")
-        self.e_peer.insert(0, str(dest))
-        self.l_fp_peer.configure(text=short_fp(fingerprint(key)))
-        self.log.add(f"peer key imported: {dest.name}")
-
-    def _peer_path(self) -> Path:
-        p = Path(self.e_peer.get().strip())
-        return p if p.is_absolute() or p.exists() else keys_dir() / p.name
 
     # ---- start
     def _start(self):
-        mode = self._mode()
-        passphrase = self.e_pass.get()
-        me = peer = None
         try:
             listen, port = int(self.e_listen.get()), int(self.e_port.get())
             host = self.e_host.get().strip()
             if not host:
                 raise ValueError("Enter the IP address to send to.")
-            if mode == AES_ONLY:
-                if not passphrase:
-                    raise ValueError("Enter a passphrase for AES-only mode (the same on both laptops).")
-                try:                                  # keys are optional in AES-only mode
-                    me = load_private_key(keys_dir() / f"{self._laptop_name()}_private.pem")
-                    peer = load_public_key(self._peer_path())
-                except Exception:
-                    me = peer = None
-            else:
-                me = load_private_key(keys_dir() / f"{self._laptop_name()}_private.pem")
-                peer = load_public_key(self._peer_path())
-        except FileNotFoundError as exc:
-            return messagebox.showerror(APP, f"Key file not found:\n{exc.filename}\n\nGenerate keys for this laptop "
-                                             "and import the peer's public key (not needed in AES-only mode).")
         except Exception as exc:
             return messagebox.showerror(APP, str(exc))
         try:
-            self.node = Node(me, peer, listen_port=listen, inbox=inbox_dir(),
+            self.node = Node(None, None, listen_port=listen, inbox=inbox_dir(),
                              on_message=lambda p, d: self.q.put(("msg", p, d)),
                              on_event=lambda t: self.q.put(("event", t)),
-                             mode=mode, passphrase=passphrase)
+                             mode=WEAK_RSA)
             self.node.start()
         except OSError as exc:
             self.node = None
             return messagebox.showerror(APP, f"Cannot listen on port {listen}:\n{exc}")
-        save_settings({"name": self._laptop_name(), "peer_pub": str(self._peer_path()), "peer_host": host,
-                       "peer_port": port, "listen_port": listen, "mode": mode, "passphrase": passphrase})
-        if me is not None:
-            self.l_fp_me.configure(text=short_fp(fingerprint(me.public_key())))
-            self.l_fp_peer.configure(text=short_fp(fingerprint(peer)))
-        label = "Listening (AES-only, 1 layer)" if mode == AES_ONLY else "Listening (3 layers)"
-        self.set_status(f"{label} :{self.node.port}", "ok" if mode == FULL else "warn")
+        save_settings({"peer_host": host, "peer_port": port, "listen_port": listen})
+        self.set_status(f"Listening (weak RSA-256) :{self.node.port}", "warn")
         self.log.add(f"listening on port {self.node.port}; sending to {host}:{port}; "
-                     f"mode = {'AES-only (1 layer)' if mode == AES_ONLY else 'full (3 layers)'}")
-        for w in (self.b_start, self.b_keys, self.b_import, self.e_name, self.e_peer, self.e_listen,
-                  self.sec, self.e_pass):
+                     "mode = weak RSA-256 wrapping AES-128")
+        for w in (self.b_start, self.e_listen):
             w.configure(state="disabled")
         self.b_start.configure(text="Listening")
         self._busy(False)
@@ -600,7 +458,7 @@ class EndpointView(View):
         self.empty.grid_forget()
         row = ctk.CTkFrame(self.list, fg_color=FIELD, corner_radius=10)
         row.columnconfigure(1, weight=1)
-        badge(row, self.f, "Verified" if kind == "ok" else "Blocked", kind).grid(
+        badge(row, self.f, "Received" if kind == "ok" else "Blocked", kind).grid(
             row=0, column=0, rowspan=2, padx=(10, 12), pady=10)
         ctk.CTkLabel(row, text=title, font=self.f.h2 if kind == "ok" else self.f.body, text_color=TEXT,
                      anchor="w").grid(row=0, column=1, sticky="w", pady=(8, 0))
@@ -739,21 +597,25 @@ class MitmView(View):
         actions = ctk.CTkFrame(tiles, fg_color="transparent")
         actions.grid(row=2, column=0, columnspan=3, sticky="ew")
         actions.columnconfigure((0, 1, 2, 3), weight=1)
-        self.b_an = button(actions, self.f, "Analyze traffic", self._analyze, primary=True, state="disabled")
-        self.b_an.grid(row=0, column=0, sticky="ew", padx=(0, 4))
+        self.b_decrypt = button(actions, self.f, "Decrypt message", self._decrypt, primary=True, state="disabled")
+        self.b_decrypt.grid(row=0, column=0, sticky="ew", padx=(0, 4))
+        self.b_an = button(actions, self.f, "Analyze traffic", self._analyze, state="disabled")
+        self.b_an.grid(row=0, column=1, sticky="ew", padx=4)
         self.b_bf = button(actions, self.f, "Brute force 10 s", self._brute, state="disabled")
-        self.b_bf.grid(row=0, column=1, sticky="ew", padx=4)
-        self.b_rs = button(actions, self.f, "Replay session", self._resend, state="disabled")
-        self.b_rs.grid(row=0, column=2, sticky="ew", padx=4)
+        self.b_bf.grid(row=0, column=2, sticky="ew", padx=4)
         button(actions, self.f, "Captures", lambda: open_folder(captures_dir())).grid(row=0, column=3, sticky="ew", padx=(4, 0))
         self.bf_bar = ctk.CTkProgressBar(tiles, height=4, progress_color=ACCENT, fg_color=FIELD)
         self.bf_bar.set(0)
         self.bf_bar.grid(row=3, column=0, columnspan=3, sticky="ew", pady=(10, 0))
-        self.hist_box = ctk.CTkFrame(ab, fg_color=FIELD, corner_radius=10)
+        self.hist_box = ctk.CTkScrollableFrame(ab, fg_color=FIELD, corner_radius=10)
         self.hist_box.grid(row=0, column=1, sticky="nsew", padx=(14, 0))
-        self.hist = ctk.CTkLabel(self.hist_box, text="Byte histogram of the captured\nciphertext appears here",
-                                 font=self.f.small, text_color=MUTED)
-        self.hist.pack(expand=True, fill="both", padx=8, pady=8)
+        self._panel_placeholder("Click “Decrypt message” to factor the\nweak RSA key and recover the voice")
+
+    def _panel_placeholder(self, text):
+        for w in self.hist_box.winfo_children():
+            w.destroy()
+        ctk.CTkLabel(self.hist_box, text=text, font=self.f.small, text_color=MUTED,
+                     justify="center").pack(expand=True, fill="both", padx=8, pady=30)
 
         bottom = ctk.CTkFrame(self.main, fg_color="transparent")
         bottom.grid(row=3, column=0, sticky="nsew")
@@ -801,7 +663,7 @@ class MitmView(View):
         self.b_start.configure(state="disabled", text="Relay running")
         for e in self.entries.values():
             e.configure(state="disabled")
-        for b in (self.b_an, self.b_bf, self.b_rs):
+        for b in (self.b_decrypt, self.b_an, self.b_bf):
             b.configure(state="normal")
 
     def _bg(self, fn, done=None):
@@ -828,6 +690,28 @@ class MitmView(View):
     def _resend(self):
         self._bg(self.mitm.resend_last_session)
 
+    def _decrypt(self):
+        if not self.mitm:
+            return
+        self.b_decrypt.configure(state="disabled", text="Factoring…")
+
+        def work():
+            try:
+                info = self.mitm.decrypt_last_weak_session(lambda t: self.q.put(("log", t)))
+                self.q.put(("decrypted", info))
+            except Exception as exc:
+                self.q.put(("log", f"decrypt failed: {exc}"))
+                self.q.put(("decrypt_done",))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _play(self, data: bytes):
+        def work():
+            try:
+                audio.play_wav(data)
+            except Exception as exc:
+                self.q.put(("log", f"playback failed: {exc}"))
+        threading.Thread(target=work, daemon=True).start()
+
     # ---- updates
     def _show_analysis(self):
         a = self.mitm.last_analysis
@@ -840,9 +724,36 @@ class MitmView(View):
         if self.mitm.last_ciphertext:
             img = histogram_image(self.mitm.last_ciphertext, ctk.get_appearance_mode() == "Dark")
             if img is not None:
-                w = 340
-                self._hist_img = ctk.CTkImage(img, size=(w, int(w * img.height / img.width)))
-                self.hist.configure(image=self._hist_img, text="")
+                for w in self.hist_box.winfo_children():
+                    w.destroy()
+                wd = 330
+                self._hist_img = ctk.CTkImage(img, size=(wd, int(wd * img.height / img.width)))
+                ctk.CTkLabel(self.hist_box, image=self._hist_img, text="").pack(padx=8, pady=8)
+
+    def _show_decrypt(self, info):
+        self.b_decrypt.configure(state="normal", text="Decrypt message")
+        for w in self.hist_box.winfo_children():
+            w.destroy()
+
+        def short(x):
+            s = str(x)
+            return s if len(s) <= 18 else s[:8] + "…" + s[-8:]
+        ctk.CTkLabel(self.hist_box, text="Decrypted by the MITM", font=self.f.h2, text_color=BAD,
+                     anchor="w", wraplength=250).pack(anchor="w", padx=12, pady=(12, 8))
+        rows = [("modulus", f"{info['bits']}-bit, e={info['e']}"),
+                ("prime p", short(info["p"])), ("prime q", short(info["q"])),
+                ("AES key", info["aes_key"].hex()),
+                ("factored", f"{info['seconds']:.2f} s ({'yafu' if info['yafu'] else 'built-in'})")]
+        for k, v in rows:
+            r = ctk.CTkFrame(self.hist_box, fg_color="transparent")
+            r.pack(fill="x", padx=12, pady=1)
+            ctk.CTkLabel(r, text=k, font=self.f.tiny, text_color=MUTED, width=64, anchor="w").pack(side="left")
+            ctk.CTkLabel(r, text=v, font=self.f.mono_small, text_color=TEXT, anchor="w", justify="left",
+                         wraplength=196).pack(side="left")
+        wav = info["wav"]
+        ctk.CTkButton(self.hist_box, text="Play decrypted voice", command=lambda: self._play(wav),
+                      font=self.f.button, height=36, corner_radius=9, fg_color=BAD, hover_color=("#b91c1c", "#f87171"),
+                      text_color="#ffffff").pack(fill="x", padx=12, pady=(12, 12))
 
     def _show_brute(self):
         self.bf_running = False
@@ -881,6 +792,10 @@ class MitmView(View):
             self._show_analysis()
         elif kind == "brute":
             self._show_brute()
+        elif kind == "decrypted":
+            self._show_decrypt(item[1])
+        elif kind == "decrypt_done":
+            self.b_decrypt.configure(state="normal", text="Decrypt message")
 
     def tick(self):
         if self.bf_running:

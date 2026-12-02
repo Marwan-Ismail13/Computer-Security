@@ -97,6 +97,29 @@ def run() -> tuple[bool, list[str]]:
     except Exception as exc:
         check("AES-only mode", False, repr(exc))
 
+    # ---- weak RSA-256 mode: delivered, then the MITM factors the key and decrypts
+    try:
+        from .node import WEAK_RSA
+        wgot = []
+        wr = Node(None, None, "127.0.0.1", 0, tmp / "win3", on_message=lambda p, d: wgot.append(d),
+                  on_event=lambda e: None, mode=WEAK_RSA, weak_close=True)   # close primes = no yafu needed
+        wt = Node(None, None, "127.0.0.1", 0, tmp / "win1", on_event=lambda e: None,
+                  mode=WEAK_RSA, weak_close=True)
+        wr.start(); wt.start()
+        wm = MITM([Route("L1->L3", 0, "127.0.0.1", wr.port)], bind_host="127.0.0.1",
+                  capture_dir=tmp / "wcap", on_event=lambda e: None)
+        wm.start()
+        wav = make_test_wav(2)
+        wt.send("127.0.0.1", wm.routes[0].port, wav)
+        check("weak-RSA mode delivers the message", wait(lambda: wgot == [wav]))
+        info = wm.decrypt_last_weak_session(lambda t: None)
+        check("MITM factors the weak key and decrypts the voice",
+              info["wav"] == wav and info["p"] * info["q"] == info["n"],
+              f"{info['bits']}-bit modulus in {info['seconds']:.2f}s")
+        wm.stop(); wr.stop(); wt.stop()
+    except Exception as exc:
+        check("weak-RSA mode", False, repr(exc))
+
     try:
         import sounddevice as sd
         devs = sd.query_devices()

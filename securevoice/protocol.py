@@ -19,7 +19,9 @@ import struct
 CHALLENGE = 1
 HANDSHAKE = 2
 MESSAGE = 3
-AES_HELLO = 4          # single-layer mode: payload = PBKDF2 salt (16 bytes)
+AES_HELLO = 4          # single-layer AES mode: payload = PBKDF2 salt (16 bytes)
+WEAK_HELLO = 5         # weak-RSA mode: receiver -> sender, payload = serialized weak public key (n, e)
+WEAK_WRAP = 6          # weak-RSA mode: sender -> receiver, payload = AES-128 key wrapped with (n, e)
 
 HEADER = struct.Struct(">BI")
 MAX_FRAME = 64 * 1024 * 1024          # 64 MB: far above 1 minute of WAV audio
