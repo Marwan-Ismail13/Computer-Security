@@ -3,16 +3,16 @@ REM Builds dist\SecureVoice.exe on a Windows PC that has Python 3.10+ installed.
 REM Only the person BUILDING needs Python; the resulting .exe runs anywhere on Windows 10/11.
 cd /d "%~dp0\.."
 python -m venv .build-venv || goto :error
-call .build-venv\Scripts\activate.bat
-python -m pip install --upgrade pip
+call .build-venv\Scripts\activate.bat || goto :error
+python -m pip install --upgrade pip || goto :error
 pip install -r requirements.txt pyinstaller || goto :error
 python packaging\make_icon.py || goto :error
-pyinstaller packaging\SecureVoice.spec --noconfirm --clean || goto :error
+pyinstaller packaging\SecureVoiceClient.spec --noconfirm --clean || goto :error
 echo.
-echo Done: dist\SecureVoice.exe
-pause
+echo Done: dist\SecureVoice.exe (endpoint-only; no MITM or cryptanalysis tools)
+if not defined GITHUB_ACTIONS pause
 exit /b 0
 :error
 echo Build failed.
-pause
+if not defined GITHUB_ACTIONS pause
 exit /b 1

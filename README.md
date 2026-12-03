@@ -43,7 +43,7 @@ securevoice/
   selftest.py        built-in end-to-end check (SecureVoice --selftest)
   paths.py           where keys / inbox / captures are stored
   icons.py           app icons drawn with Pillow
-packaging/           PyInstaller spec, icon, build_windows.bat, build.sh
+packaging/           PyInstaller specs, icon, build_windows.bat, build.sh
 .github/workflows/   builds the Windows / macOS / Linux executables
   mitm.py            Laptop 2: relay + passive and active attacks
   cryptanalysis.py   entropy, chi-square, pattern, brute-force, traffic analysis
@@ -79,8 +79,13 @@ macOS and Linux, runs the tests, builds with PyInstaller, runs the built app's `
 uploads the result. Pushing a tag (`git tag v1.0 && git push origin v1.0`) also attaches the files
 to a GitHub Release.
 
-To build by hand: `packaging\build_windows.bat` on Windows, `packaging/build.sh` on macOS/Linux
-(only the person building needs Python). PyInstaller can only build for the OS it runs on.
+The endpoint-only Windows build runs from **Actions → build-windows-client** on pushes to `Decrypt`
+or via **Run workflow**. Download the `SecureVoice-Endpoint-Windows` artifact. It opens directly
+to the voice endpoint and excludes the MITM, cryptanalysis, weak-RSA/factorization, and self-test
+modules. To build this variant locally, run `packaging\build_windows.bat` on Windows.
+
+The cross-platform `build-executables` workflow builds the full desktop demo. PyInstaller can only
+build for the OS it runs on.
 
 ## Quick start (from source)
 

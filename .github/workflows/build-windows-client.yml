@@ -1,0 +1,37 @@
+name: build-windows-client
+
+on:
+  push:
+    branches: [Decrypt]
+    paths:
+      - ".github/workflows/build-windows-client.yml"
+      - "packaging/**"
+      - "securevoice/**"
+      - "requirements.txt"
+      - "tests/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: Run endpoint tests
+        run: python -m pytest -q tests/test_audio.py tests/test_crypto_layers.py tests/test_network.py tests/test_aes_only.py
+      - name: Build endpoint-only executable
+        shell: cmd
+        run: packaging\build_windows.bat
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SecureVoice-Endpoint-Windows
+          path: dist/SecureVoice.exe
