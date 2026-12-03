@@ -4,8 +4,9 @@
            --peer-host 192.168.1.20 --peer-port 12347 --listen-port 12347 --play
 
 Commands inside the app:
-    r [sec]    record (default 60 s) and send
-    f <file>   send an existing .wav file
+    r          record until you press Enter (any length), then send
+    r <sec>    record exactly <sec> seconds, then send
+    f <file>   send an audio file (.mp3 .wav .flac .ogg - converted automatically)
     t          send a 2 s test tone (no microphone needed)
     q          quit
 """
@@ -78,15 +79,37 @@ def main() -> None:
             if cmd == "q":
                 break
             elif cmd == "r":
-                secs = float(parts[1]) if len(parts) > 1 else 60.0
-                print(f"recording {secs:.0f} s ... speak now")
-                send(audio.record_wav(secs))
+                try:
+                    if len(parts) > 1:
+                        secs = float(parts[1])
+                        print(f"recording {secs:.0f} s ... speak now")
+                        wav = audio.record_wav(secs)
+                    else:
+                        rec = audio.Recorder()
+                        rec.start()
+                        input("recording ... speak now, press ENTER to stop and send ")
+                        wav = rec.stop()
+                        print(f"recorded {rec.seconds():.1f} s")
+                except Exception as exc:
+                    print("recording failed:", exc)
+                    continue
+                if audio.wav_duration(wav) < 0.2:
+                    print("nothing recorded, not sent")
+                else:
+                    send(wav)
             elif cmd == "f" and len(parts) > 1:
-                send(Path(" ".join(parts[1:])).read_bytes())
+                path = " ".join(parts[1:]).strip().strip("\"'<>")
+                try:
+                    wav = audio.load_audio(path)
+                except Exception as exc:
+                    print("cannot load file:", exc)
+                    continue
+                print(f"converted to {audio.wav_duration(wav):.1f} s of mono 16 kHz audio")
+                send(wav)
             elif cmd == "t":
                 send(audio.make_test_wav(2.0))
             else:
-                print("unknown command (r / f <file> / t / q)")
+                print("unknown command (r / r <sec> / f <file> / t / q)")
     except (EOFError, KeyboardInterrupt):
         pass
     finally:

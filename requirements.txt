@@ -5,3 +5,4 @@ sounddevice>=0.4
 matplotlib>=3.8      # optional: charts (MITM histogram, docs/experiments.py)
 customtkinter==5.2.2   # modern GUI
 Pillow>=10.0          # icons in the GUI
+miniaudio>=1.60       # decode MP3/WAV/FLAC/OGG without installing ffmpeg
