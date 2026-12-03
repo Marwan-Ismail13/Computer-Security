@@ -16,6 +16,7 @@ Attack modes (switch at any time, apply to both routes):
     drop      swallow voice packets                           (active: denial of service)
 
 Other commands:
+    decrypt           weak-RSA mode: factor the key (yafu) and decrypt the last message
     analyze [n]       statistics + pattern attack on captured traffic (last n sessions)
     bruteforce [sec]  known-plaintext AES-256 key search on the last captured message
     resend            replay the last recorded session on a NEW connection
@@ -36,13 +37,16 @@ from pathlib import Path
 from typing import Callable
 
 from . import cryptanalysis as ca
-from .crypto_layers import create_handshake, generate_rsa_keypair
-from .protocol import (AES_HELLO, CHALLENGE, HANDSHAKE, MESSAGE, ConnectionClosed,
-                       ProtocolError, read_frame, write_frame)
+from . import factor as factoring
+from . import weakrsa
+from .crypto_layers import AesOnlyReceiver, create_handshake, generate_rsa_keypair
+from .protocol import (AES_HELLO, CHALLENGE, HANDSHAKE, MESSAGE, WEAK_HELLO,
+                       WEAK_WRAP, ConnectionClosed, ProtocolError, read_frame,
+                       write_frame)
 
 MODES = ("pass", "tamper", "replay", "inject", "keyswap", "drop")
 FRAME_NAMES = {CHALLENGE: "CHALLENGE", HANDSHAKE: "HANDSHAKE", MESSAGE: "MESSAGE",
-               AES_HELLO: "AES_HELLO"}
+               AES_HELLO: "AES_HELLO", WEAK_HELLO: "WEAK_HELLO", WEAK_WRAP: "WEAK_WRAP"}
 
 
 @dataclass
@@ -97,6 +101,7 @@ class MITM:
         self.last_analysis: ca.Analysis | None = None    # for the GUI
         self.last_ciphertext: bytes = b""
         self.last_bruteforce: ca.BruteForceResult | None = None
+        self.last_decrypt: dict | None = None            # weak-RSA decryption result
 
     # ------------------------------------------------------------ control
     @property
@@ -286,6 +291,41 @@ class MITM:
         self.log(msg)
         return msg
 
+    def last_weak_session(self) -> Session | None:
+        for s in reversed(self.sessions):
+            if s.first(WEAK_HELLO) and s.first(WEAK_WRAP) and s.messages():
+                return s
+        return None
+
+    def decrypt_last_weak_session(self, on_progress: Callable[[str], None] | None = None) -> dict:
+        """The headline attack: factor the weak RSA modulus and decrypt the voice.
+
+        Captured from the wire: the weak public key (n, e), the wrapped AES-128 key,
+        and the AES-128-CBC message.  Factor n -> p, q -> private exponent d ->
+        unwrap the AES key -> decrypt the voice.  Returns a dict for the GUI.
+        """
+        say = on_progress or self.log
+        s = self.last_weak_session()
+        if not s:
+            raise RuntimeError("no weak-RSA message captured yet")
+        n, e = weakrsa.deserialize_public(s.first(WEAK_HELLO))
+        wrapped = s.first(WEAK_WRAP)
+        say(f"captured weak public key: {n.bit_length()}-bit modulus, e = {e}")
+        t0 = time.time()
+        p, q = factoring.factor(n, say)
+        d = weakrsa.private_from_factors(n, e, p, q)
+        aes_key = weakrsa.unwrap(wrapped, n, d)
+        say(f"recovered AES-128 key: {aes_key.hex()}")
+        wav = AesOnlyReceiver(aes_key).decrypt(s.messages()[-1])
+        out = (s.path or self._capture_dir) / "decrypted_by_mitm.wav"
+        out.write_bytes(wav)
+        info = {"n": n, "e": e, "p": p, "q": q, "d": d, "aes_key": aes_key,
+                "bits": n.bit_length(), "seconds": time.time() - t0, "wav": wav,
+                "wav_path": str(out), "yafu": factoring.find_yafu() is not None}
+        self.last_decrypt = info
+        say(f"DECRYPTED the intercepted voice -> {out}")
+        return info
+
     def analyze(self, last_n: int = 0, save_dir: Path | None = None) -> list[str]:
         sessions = [s for s in self.sessions if s.messages()]
         if last_n:
@@ -366,6 +406,9 @@ def main() -> None:
                 elif cmd == "mode" and rest:
                     mitm.mode = rest[0]
                     print(f"mode = {mitm.mode}")
+                elif cmd == "decrypt":
+                    info = mitm.decrypt_last_weak_session()
+                    print(f"  recovered AES-128 key {info['aes_key'].hex()}; voice -> {info['wav_path']}")
                 elif cmd == "analyze":
                     mitm.analyze(int(rest[0]) if rest else 0)
                 elif cmd == "bruteforce":
@@ -377,9 +420,9 @@ def main() -> None:
                     for s in mitm.sessions[-10:]:
                         print(f"  {s.route} from {s.client}: {len(s.messages())} msg -> {s.path}")
                 else:
-                    print("commands: pass|tamper|replay|inject|keyswap|drop, analyze [n], "
+                    print("commands: decrypt, pass|tamper|replay|inject|keyswap|drop, analyze [n], "
                           "bruteforce [sec], resend, status, q")
-            except (ValueError, OSError) as exc:
+            except (ValueError, OSError, RuntimeError) as exc:
                 print("error:", exc)
     except (EOFError, KeyboardInterrupt):
         pass

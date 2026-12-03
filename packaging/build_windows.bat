@@ -7,9 +7,9 @@ call .build-venv\Scripts\activate.bat || goto :error
 python -m pip install --upgrade pip || goto :error
 pip install -r requirements.txt pyinstaller || goto :error
 python packaging\make_icon.py || goto :error
-pyinstaller packaging\SecureVoiceClient.spec --noconfirm --clean || goto :error
+pyinstaller packaging\SecureVoice.spec --noconfirm --clean || goto :error
 echo.
-echo Done: dist\SecureVoice.exe (endpoint-only; no MITM or cryptanalysis tools)
+echo Done: dist\SecureVoice.exe (full app: weak RSA + MITM + self-test)
 if not defined GITHUB_ACTIONS pause
 exit /b 0
 :error

@@ -1,5 +1,6 @@
-# Endpoint-only PyInstaller build. MITM, cryptanalysis, weak-RSA and self-test
-# modules are deliberately excluded from this executable.
+# Endpoint-only PyInstaller build. MITM, cryptanalysis, factorization and
+# self-test modules are deliberately excluded from this executable. The weak-RSA
+# module is included because node.py imports it for the endpoint's weak mode.
 import glob
 import sys
 from pathlib import Path
@@ -27,7 +28,7 @@ a = Analysis(
     hiddenimports=["securevoice.node", "sounddevice", "_cffi_backend",
                    "PIL._tkinter_finder", "cryptography.hazmat.primitives.kdf.pbkdf2"],
     runtime_hooks=hooks,
-    excludes=["securevoice.mitm", "securevoice.cryptanalysis", "securevoice.weakrsa",
+    excludes=["securevoice.mitm", "securevoice.cryptanalysis",
               "securevoice.factor", "securevoice.selftest", "pytest", "IPython", "jupyter",
               "notebook", "pandas", "scipy", "PyQt5", "PySide6",
               "matplotlib.backends.backend_qt5agg", "matplotlib.backends.backend_qtagg"],
