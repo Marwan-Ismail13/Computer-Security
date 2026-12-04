@@ -4,12 +4,18 @@ Frame types of one secure session (receiver = server, sender = client):
 
     server -> client   CHALLENGE   16 random bytes (fresh per connection)
     client -> server   HANDSHAKE   RSA-wrapped session keys + signature (see crypto_layers)
-    client -> server   MESSAGE     one encrypted packet (repeatable)
+    client -> server   MESSAGE     one encrypted packet (a whole .wav; repeatable)
+    client -> server   AUDIO       one encrypted PCM chunk of a live call (streamed)
 
 The first client->server frame tells the receiver which security mode is in use:
 a HANDSHAKE frame means the full 3-layer mode; an AES_HELLO frame (carrying the
 PBKDF2 salt) means the single-layer AES-only mode.  In AES-only mode the MESSAGE
-frames carry no HMAC tag (see crypto_layers.AesOnlySender).
+and AUDIO frames carry no HMAC tag (see crypto_layers.AesOnlySender).
+
+A real-time call is just a long run of AUDIO frames after the handshake: the
+sender captures the microphone in small chunks, encrypts each one and streams it;
+the receiver decrypts and plays each chunk as it arrives.  The call ends when the
+sender closes the connection.
 """
 from __future__ import annotations
 
@@ -22,6 +28,7 @@ MESSAGE = 3
 AES_HELLO = 4          # single-layer AES mode: payload = PBKDF2 salt (16 bytes)
 WEAK_HELLO = 5         # weak-RSA mode: receiver -> sender, payload = serialized weak public key (n, e)
 WEAK_WRAP = 6          # weak-RSA mode: sender -> receiver, payload = AES-128 key wrapped with (n, e)
+AUDIO = 7              # live call: one encrypted PCM chunk (same crypto as MESSAGE, streamed)
 
 HEADER = struct.Struct(">BI")
 MAX_FRAME = 64 * 1024 * 1024          # 64 MB: far above 1 minute of WAV audio

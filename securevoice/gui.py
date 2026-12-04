@@ -278,8 +278,12 @@ class EndpointView(View):
         self.node = None
         self.received: dict[int, bytes] = {}
         self.inbox_rows: list[ctk.CTkFrame] = []
-        self.rec_until = 0.0
-        self.rec_total = 0
+        self.speaker = None                 # plays incoming call audio
+        self.mic = None                     # captures outgoing call audio
+        self.call_thread = None
+        self.call_stop = None
+        self.call_sent = 0
+        self.call_start_t = 0.0
         cfg = load_settings()
         self._sidebar(cfg)
         self._main(cfg)
@@ -290,16 +294,17 @@ class EndpointView(View):
     def _sidebar(self, cfg):
         s = self.side_section(2, "How this build works")
         ctk.CTkLabel(s, text=("Proof-of-concept mode.\n\n"
-                              "Each message is encrypted with AES-128, and the AES key is wrapped with "
-                              "a deliberately weak 256-bit RSA key.\n\n"
+                              "A call streams the microphone in small chunks. Each chunk is encrypted "
+                              "with AES-128, and the AES key is wrapped with a deliberately weak 256-bit "
+                              "RSA key.\n\n"
                               "There is no HMAC and no signature, so a man in the middle who captures the "
-                              "traffic can factor the RSA key and read the message.\n\n"
+                              "stream can factor the RSA key and replay the whole call.\n\n"
                               "Nothing to set up: keys are generated automatically for each call."),
                      font=self.f.small, text_color=MUTED, justify="left", anchor="w",
                      wraplength=244).grid(row=0, column=0, sticky="w")
 
     def _main(self, cfg):
-        self.header("Voice messages", "Weak RSA-256 key exchange  ·  AES-128-CBC  ·  breakable on purpose")
+        self.header("Live voice call", "Weak RSA-256 key exchange  ·  AES-128-CBC streamed  ·  breakable on purpose")
 
         c = Card(self.main, self.f, "Connection")
         c.grid(row=1, column=0, sticky="ew")
@@ -324,36 +329,29 @@ class EndpointView(View):
         mid.rowconfigure(0, weight=1)
         self.main.rowconfigure(2, weight=1)
 
-        send = Card(mid, self.f, "Send")
+        send = Card(mid, self.f, "Live call")
         send.grid(row=0, column=0, sticky="nsew", padx=(0, 7))
         sb = send.body
         sb.columnconfigure((0, 1), weight=1)
-        field_label(sb, self.f, "Duration").grid(row=0, column=0, columnspan=2, sticky="w")
-        self.dur = ctk.CTkSegmentedButton(sb, values=["10 s", "30 s", "60 s", "120 s"], font=self.f.small, height=32,
-                                          selected_color=ACCENT, selected_hover_color=ACCENT_HOVER,
-                                          unselected_color=FIELD, unselected_hover_color=BORDER, fg_color=FIELD,
-                                          text_color=TEXT)
-        self.dur.set(f"{cfg.get('seconds', 60)} s" if f"{cfg.get('seconds', 60)} s" in
-                     ("10 s", "30 s", "60 s", "120 s") else "60 s")
-        self.dur.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(4, 12))
         self.mic_img = ctk.CTkImage(light_image=icons.mic(64, "#ffffff"), dark_image=icons.mic(64, "#ffffff"),
                                     size=(22, 22))
-        self.b_rec = ctk.CTkButton(sb, text="Record & send", image=self.mic_img, compound="left",
-                                   command=self._record, font=self.f.big_button, height=46, corner_radius=23,
-                                   fg_color=REC, hover_color=REC_HOVER, text_color="#ffffff", state="disabled")
-        self.b_rec.grid(row=2, column=0, columnspan=2, sticky="ew")
-        self.rec_label = ctk.CTkLabel(sb, text="Start listening to enable sending", font=self.f.small,
+        self.b_call = ctk.CTkButton(sb, text="Start call", image=self.mic_img, compound="left",
+                                    command=self._toggle_call, font=self.f.big_button, height=52, corner_radius=26,
+                                    fg_color=ACCENT, hover_color=ACCENT_HOVER, text_color=ON_ACCENT, state="disabled")
+        self.b_call.grid(row=0, column=0, columnspan=2, sticky="ew")
+        self.rec_label = ctk.CTkLabel(sb, text="Start listening to enable calling", font=self.f.small,
                                       text_color=MUTED)
-        self.rec_label.grid(row=3, column=0, columnspan=2, pady=(6, 2))
+        self.rec_label.grid(row=1, column=0, columnspan=2, pady=(8, 2))
         self.rec_bar = ctk.CTkProgressBar(sb, height=6, corner_radius=3, progress_color=REC, fg_color=FIELD)
         self.rec_bar.set(0)
-        self.rec_bar.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(0, 12))
+        self.rec_bar.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(0, 12))
+        field_label(sb, self.f, "Or send one clip").grid(row=3, column=0, columnspan=2, sticky="w")
         self.b_file = button(sb, self.f, "Send WAV file", self._send_file, state="disabled")
-        self.b_file.grid(row=5, column=0, sticky="ew", padx=(0, 4))
+        self.b_file.grid(row=4, column=0, sticky="ew", padx=(0, 4), pady=(4, 0))
         self.b_tone = button(sb, self.f, "Test tone", self._send_tone, state="disabled")
-        self.b_tone.grid(row=5, column=1, sticky="ew", padx=(4, 0))
+        self.b_tone.grid(row=4, column=1, sticky="ew", padx=(4, 0), pady=(4, 0))
 
-        inbox = Card(mid, self.f, "Inbox", "Decrypted on arrival (no integrity check)")
+        inbox = Card(mid, self.f, "Call & inbox", "Decrypted and played on arrival (no integrity check)")
         inbox.grid(row=0, column=1, sticky="nsew", padx=(7, 0))
         tools = ctk.CTkFrame(inbox.head, fg_color="transparent")
         tools.grid(row=0, column=1, rowspan=2, sticky="e")
@@ -383,31 +381,90 @@ class EndpointView(View):
                 raise ValueError("Enter the IP address to send to.")
         except Exception as exc:
             return messagebox.showerror(APP, str(exc))
+        try:                                             # a speaker to play incoming call audio
+            self.speaker = audio.SpeakerStream().start()
+        except Exception as exc:
+            self.speaker = None
+            self.q.put(("event", f"speaker unavailable, call audio will not play: {exc}"))
+        feed = self.speaker.feed if self.speaker else (lambda pcm: None)
         try:
             self.node = Node(None, None, listen_port=listen, inbox=inbox_dir(),
                              on_message=lambda p, d: self.q.put(("msg", p, d)),
                              on_event=lambda t: self.q.put(("event", t)),
+                             on_audio=feed,
                              mode=WEAK_RSA)
             self.node.start()
         except OSError as exc:
             self.node = None
+            if self.speaker:
+                self.speaker.stop(); self.speaker = None
             return messagebox.showerror(APP, f"Cannot listen on port {listen}:\n{exc}")
         save_settings({"peer_host": host, "peer_port": port, "listen_port": listen})
         self.set_status(f"Listening (weak RSA-256) :{self.node.port}", "warn")
-        self.log.add(f"listening on port {self.node.port}; sending to {host}:{port}; "
+        self.log.add(f"listening on port {self.node.port}; calling {host}:{port}; "
                      "mode = weak RSA-256 wrapping AES-128")
         for w in (self.b_start, self.e_listen):
             w.configure(state="disabled")
         self.b_start.configure(text="Listening")
         self._busy(False)
 
-    # ---- sending
+    # ---- calling
     def _busy(self, busy: bool):
-        for w in (self.b_rec, self.b_file, self.b_tone):
+        for w in (self.b_call, self.b_file, self.b_tone):
             w.configure(state="disabled" if busy else "normal")
-        if not busy:
-            self.rec_label.configure(text="Ready", text_color=MUTED)
+        if not busy and not (self.call_thread and self.call_thread.is_alive()):
+            self.rec_label.configure(text="Ready to call", text_color=MUTED)
             self.rec_bar.set(0)
+
+    def _toggle_call(self):
+        if self.call_thread and self.call_thread.is_alive():
+            self._end_call()
+        else:
+            self._start_call()
+
+    def _start_call(self):
+        try:
+            host, port = self.e_host.get().strip(), int(self.e_port.get())
+        except ValueError:
+            return messagebox.showerror(APP, "Port must be a number.")
+        if not host:
+            return messagebox.showerror(APP, "Enter the IP address to call.")
+        try:
+            self.mic = audio.MicStream().start()
+        except Exception as exc:
+            self.mic = None
+            return messagebox.showerror(APP, f"Microphone unavailable:\n{exc}")
+        self.call_stop = threading.Event()
+        self.call_sent, self.call_start_t = 0, time.time()
+        self.b_call.configure(text="End call", fg_color=REC, hover_color=REC_HOVER, text_color="#ffffff")
+        self.b_file.configure(state="disabled")
+        self.b_tone.configure(state="disabled")
+        self.set_status("● In call", "bad")
+        self.q.put(("event", f"calling {host}:{port} - streaming the microphone"))
+
+        def work():
+            try:
+                self.node.stream_call(host, port, self.mic.read, stop_event=self.call_stop,
+                                      on_stat=lambda sent, n: self.q.put(("call_stat", sent)))
+            except Exception as exc:
+                self.q.put(("event", f"call failed: {exc}"))
+            finally:
+                try:
+                    self.mic.stop()
+                except Exception:
+                    pass
+                self.q.put(("call_ended", self.call_sent))
+        self.call_thread = threading.Thread(target=work, daemon=True)
+        self.call_thread.start()
+
+    def _end_call(self):
+        if self.call_stop:
+            self.call_stop.set()
+        if self.mic:
+            try:
+                self.mic.stop()
+            except Exception:
+                pass
 
     def _send_async(self, make_data, label):
         try:
@@ -429,12 +486,6 @@ class EndpointView(View):
                 self.q.put(("idle",))
         threading.Thread(target=work, daemon=True).start()
 
-    def _record(self):
-        secs = int(self.dur.get().split()[0])
-        save_settings({"seconds": secs})
-        self.rec_total, self.rec_until = secs, time.time() + secs
-        self._send_async(lambda: audio.record_wav(secs), f"{secs} s recording")
-
     def _send_file(self):
         p = filedialog.askopenfilename(title="Voice message", filetypes=[("WAV audio", "*.wav")])
         if p:
@@ -444,14 +495,11 @@ class EndpointView(View):
         self._send_async(lambda: audio.make_test_wav(2.0), "2 s test tone")
 
     def tick(self):
-        if self.rec_until:
-            left = self.rec_until - time.time()
-            if left > 0:
-                self.rec_label.configure(text=f"Recording…  {int(left) // 60}:{int(left) % 60:02d} left",
-                                         text_color=REC)
-                self.rec_bar.set(1 - left / self.rec_total)
-            else:
-                self.rec_until = 0
+        if self.call_thread and self.call_thread.is_alive():
+            el = int(time.time() - self.call_start_t)
+            self.rec_label.configure(text=f"In call · {el // 60}:{el % 60:02d} · {self.call_sent} chunks sent",
+                                     text_color=REC)
+            self.rec_bar.set((self.call_sent % 25) / 25)       # a little activity pulse
 
     # ---- receiving
     def _row(self, kind: str, title: str, detail: str, data: bytes | None):
@@ -494,6 +542,11 @@ class EndpointView(View):
                 reason = text.split(": ", 1)[1] if ": " in text else text
                 what = "Handshake rejected" if "handshake" in text.lower() else "Packet rejected"
                 self._row("bad", what, f"{time.strftime('%H:%M:%S')}  ·  {reason}", None)
+            elif text.startswith("call started from"):
+                self._row("ok", "Incoming call", f"{time.strftime('%H:%M:%S')}  ·  live  ·  decrypting and playing", None)
+            elif text.startswith("call ended from"):
+                detail = text.split("(", 1)[1].rstrip(")") if "(" in text else "ended"
+                self._row("ok", "Call received", f"{time.strftime('%H:%M:%S')}  ·  {detail}", None)
         elif kind == "msg":
             _, path, data = item
             try:
@@ -503,16 +556,33 @@ class EndpointView(View):
             self._row("ok", length, f"{time.strftime('%H:%M:%S')}  ·  decrypted  ·  {Path(path).name}", data)
             if self.autoplay.get():
                 self._play(data)
+        elif kind == "call_stat":
+            self.call_sent = item[1]
+        elif kind == "call_ended":
+            self.b_call.configure(text="Start call", fg_color=ACCENT, hover_color=ACCENT_HOVER, text_color=ON_ACCENT)
+            self.rec_label.configure(text=f"Call ended · {item[1]} chunks sent", text_color=MUTED)
+            self.rec_bar.set(0)
+            self.b_file.configure(state="normal")
+            self.b_tone.configure(state="normal")
+            if self.node:
+                self.set_status(f"Listening (weak RSA-256) :{self.node.port}", "warn")
         elif kind == "phase":
-            self.rec_until = 0
             self.rec_bar.set(1)
             self.rec_label.configure(text=item[1], text_color=ACCENT)
         elif kind == "idle":
-            self.rec_until = 0
             self._busy(False)
 
     def shutdown(self):
         save_settings({"autoplay": bool(self.autoplay.get())})
+        if self.call_stop:
+            self.call_stop.set()
+        if self.mic:
+            try:
+                self.mic.stop()
+            except Exception:
+                pass
+        if self.speaker:
+            self.speaker.stop()
         if self.node:
             self.node.stop()
 
@@ -533,6 +603,8 @@ class MitmView(View):
         super().__init__(master, app)
         self.mitm = None
         self._seen = 0
+        self._last_chunks = -1
+        self.auto_peers = None
         self.session_rows: list[ctk.CTkFrame] = []
         self.bf_running = False
         cfg = load_settings()
@@ -543,19 +615,25 @@ class MitmView(View):
 
     def _sidebar(self, cfg):
         s = self.side_section(2, "Relay targets")
+        self.b_detect = button(s, self.f, "Detect laptops on hotspot", self._detect)
+        self.b_detect.grid(row=0, column=0, sticky="ew", pady=(0, 2))
+        self.detect_note = ctk.CTkLabel(s, text="Auto-detects the other two laptops, or type their IPs below.",
+                                        font=self.f.tiny, text_color=MUTED, justify="left", wraplength=240)
+        self.detect_note.grid(row=1, column=0, sticky="w", pady=(0, 4))
         self.entries = {}
         defaults = {"mitm_port": "12347", "mitm_back_port": "12348"}
         for i, (key, label) in enumerate((("mitm_l1", "Laptop 1 IP"), ("mitm_l3", "Laptop 3 IP"),
                                           ("mitm_port", "Port  L1 → L3"), ("mitm_back_port", "Port  L3 → L1"))):
-            field_label(s, self.f, label).grid(row=i * 2, column=0, sticky="w", pady=(8, 0))
+            field_label(s, self.f, label).grid(row=2 + i * 2, column=0, sticky="w", pady=(8, 0))
             e = entry(s, self.f, "", str(cfg.get(key, defaults.get(key, ""))))
-            e.grid(row=i * 2 + 1, column=0, sticky="ew", pady=(4, 0))
+            e.grid(row=3 + i * 2, column=0, sticky="ew", pady=(4, 0))
             self.entries[key] = e
         self.b_start = button(s, self.f, "Start relay", self._start, primary=True)
-        self.b_start.grid(row=8, column=0, sticky="ew", pady=(16, 0))
-        ctk.CTkLabel(s, text="Enter the two laptops' IP addresses manually. Both endpoints send to this laptop's IP.",
+        self.b_start.grid(row=10, column=0, sticky="ew", pady=(16, 0))
+        ctk.CTkLabel(s, text="On the phone hotspot the MITM finds the laptops by ARP. Both endpoints connect to "
+                             "this laptop's IP; it forwards each one to the other.",
                      font=self.f.tiny, text_color=MUTED, justify="left", wraplength=240).grid(
-                         row=9, column=0, sticky="w", pady=(8, 0))
+                         row=11, column=0, sticky="w", pady=(8, 0))
 
     def _main(self):
         self.header("Attack console", "Relay the traffic between Laptop 1 and Laptop 3, then try to break it")
@@ -597,7 +675,7 @@ class MitmView(View):
         actions = ctk.CTkFrame(tiles, fg_color="transparent")
         actions.grid(row=2, column=0, columnspan=3, sticky="ew")
         actions.columnconfigure((0, 1, 2, 3), weight=1)
-        self.b_decrypt = button(actions, self.f, "Decrypt message", self._decrypt, primary=True, state="disabled")
+        self.b_decrypt = button(actions, self.f, "Decrypt call", self._decrypt, primary=True, state="disabled")
         self.b_decrypt.grid(row=0, column=0, sticky="ew", padx=(0, 4))
         self.b_an = button(actions, self.f, "Analyze traffic", self._analyze, state="disabled")
         self.b_an.grid(row=0, column=1, sticky="ew", padx=4)
@@ -609,7 +687,7 @@ class MitmView(View):
         self.bf_bar.grid(row=3, column=0, columnspan=3, sticky="ew", pady=(10, 0))
         self.hist_box = ctk.CTkScrollableFrame(ab, fg_color=FIELD, corner_radius=10)
         self.hist_box.grid(row=0, column=1, sticky="nsew", padx=(14, 0))
-        self._panel_placeholder("Click “Decrypt message” to factor the\nweak RSA key and recover the voice")
+        self._panel_placeholder("Click “Decrypt call” to factor the weak RSA\nkey and reassemble the intercepted voice")
 
     def _panel_placeholder(self, text):
         for w in self.hist_box.winfo_children():
@@ -652,8 +730,9 @@ class MitmView(View):
                 raise ValueError("Enter both IP addresses.")
             port, back = int(self.entries["mitm_port"].get()), int(self.entries["mitm_back_port"].get())
             mode = next(m[0] for m in MODES if m[1] == self.seg.get())
+            peers = self.auto_peers if self.auto_peers and set(self.auto_peers) == {l1, l3} else None
             self.mitm = MITM(build_routes(l1, l3, port, back), mode, capture_dir=captures_dir(),
-                             on_event=lambda t: self.q.put(("log", t)))
+                             on_event=lambda t: self.q.put(("log", t)), auto_peers=peers)
             self.mitm.start()
         except Exception as exc:
             self.mitm = None
@@ -665,6 +744,20 @@ class MitmView(View):
             e.configure(state="disabled")
         for b in (self.b_decrypt, self.b_an, self.b_bf):
             b.configure(state="normal")
+
+    def _detect(self):
+        from .mitm import discover_lan_peers
+        self.b_detect.configure(state="disabled", text="Scanning…")
+        self.detect_note.configure(text="Scanning the hotspot subnet…", text_color=MUTED)
+
+        def work():
+            try:
+                peers, info = discover_lan_peers()
+                self.q.put(("detected", peers, info))
+            except Exception as exc:
+                self.q.put(("log", f"detect failed: {exc}"))
+                self.q.put(("detected", [], {}))
+        threading.Thread(target=work, daemon=True).start()
 
     def _bg(self, fn, done=None):
         def work():
@@ -731,16 +824,19 @@ class MitmView(View):
                 ctk.CTkLabel(self.hist_box, image=self._hist_img, text="").pack(padx=8, pady=8)
 
     def _show_decrypt(self, info):
-        self.b_decrypt.configure(state="normal", text="Decrypt message")
+        self.b_decrypt.configure(state="normal", text="Decrypt call")
         for w in self.hist_box.winfo_children():
             w.destroy()
 
         def short(x):
             s = str(x)
             return s if len(s) <= 18 else s[:8] + "…" + s[-8:]
-        ctk.CTkLabel(self.hist_box, text="Decrypted by the MITM", font=self.f.h2, text_color=BAD,
+        ctk.CTkLabel(self.hist_box, text="Call decrypted by the MITM", font=self.f.h2, text_color=BAD,
                      anchor="w", wraplength=250).pack(anchor="w", padx=12, pady=(12, 8))
-        rows = [("modulus", f"{info['bits']}-bit, e={info['e']}"),
+        captured = (f"{info['chunks']} chunks · {info['duration']:.1f} s"
+                    if info.get("chunks") else f"{info['duration']:.1f} s")
+        rows = [("captured", captured),
+                ("modulus", f"{info['bits']}-bit, e={info['e']}"),
                 ("prime p", short(info["p"])), ("prime q", short(info["q"])),
                 ("AES key", info["aes_key"].hex()),
                 ("factored", f"{info['seconds']:.2f} s ({'yafu' if info['yafu'] else 'built-in'})")]
@@ -767,13 +863,16 @@ class MitmView(View):
 
     def _add_session(self, s):
         self.empty.grid_forget()
-        size = sum(len(m) for m in s.messages())
+        chunks = s.audio_chunks()
+        size = sum(len(m) for m in s.messages()) + sum(len(c) for c in chunks)
         action = next((a for a in reversed(s.actions) if not a.startswith("forwarded")), "handshake only")
         kind = "ok" if action.startswith("pass") else "warn" if size else "info"
+        headline = (f"call · {len(chunks)} chunks · {size // 1024:,} KB" if chunks
+                    else f"{size:,} bytes")
         row = ctk.CTkFrame(self.list, fg_color=FIELD, corner_radius=10)
         row.columnconfigure(1, weight=1)
         badge(row, self.f, s.route, kind).grid(row=0, column=0, rowspan=2, padx=(10, 12), pady=10)
-        ctk.CTkLabel(row, text=f"{size:,} bytes  ·  {time.strftime('%H:%M:%S', time.localtime(s.started))}",
+        ctk.CTkLabel(row, text=f"{headline}  ·  {time.strftime('%H:%M:%S', time.localtime(s.started))}",
                      font=self.f.h2, text_color=TEXT, anchor="w").grid(row=0, column=1, sticky="w", pady=(8, 0))
         ctk.CTkLabel(row, text=action, font=self.f.small, text_color=MUTED, anchor="w", justify="left",
                      wraplength=330).grid(row=1, column=1, sticky="w", pady=(0, 8))
@@ -795,7 +894,22 @@ class MitmView(View):
         elif kind == "decrypted":
             self._show_decrypt(item[1])
         elif kind == "decrypt_done":
-            self.b_decrypt.configure(state="normal", text="Decrypt message")
+            self.b_decrypt.configure(state="normal", text="Decrypt call")
+        elif kind == "detected":
+            _, peers, info = item
+            self.b_detect.configure(state="normal", text="Detect laptops on hotspot")
+            self.log.add(f"this laptop {info.get('own')}, gateway {info.get('gateway')}; "
+                         f"found {peers or 'nothing'}")
+            if len(peers) >= 2:
+                self.auto_peers = peers[:2]
+                for key, ip in (("mitm_l1", peers[0]), ("mitm_l3", peers[1])):
+                    self.entries[key].delete(0, "end")
+                    self.entries[key].insert(0, ip)
+                self.detect_note.configure(text=f"Found {peers[0]} and {peers[1]}. Forwarding is automatic.",
+                                           text_color=OK)
+            else:
+                self.detect_note.configure(text="Couldn't find both laptops. Start them and retry, or type IPs.",
+                                           text_color=WARN)
 
     def tick(self):
         if self.bf_running:
@@ -804,6 +918,10 @@ class MitmView(View):
             for s in self.mitm.sessions[self._seen:]:
                 self._add_session(s)
             self._seen = len(self.mitm.sessions)
+        if self.mitm and self.mitm.captured_chunks != self._last_chunks:
+            self._last_chunks = self.mitm.captured_chunks
+            if self._last_chunks:
+                self.set_status(f"Relaying · {self._last_chunks} audio chunks captured", "warn")
 
     def shutdown(self):
         if self.mitm:

@@ -4,13 +4,16 @@
            --peer-host 192.168.1.20 --peer-port 12347 --listen-port 12347 --play
 
 Commands inside the app:
-    r [sec]    record (default 60 s) and send
-    f <file>   send an existing .wav file
-    t          send a 2 s test tone (no microphone needed)
-    q          quit
+    call [sec]  live call: stream the microphone for sec seconds (default 15)
+    r [sec]     record (default 60 s) and send as one message
+    f <file>    send an existing .wav file
+    t           send a 2 s test tone (no microphone needed)
+    q           quit
 """
 import argparse
 import sys
+import threading
+import time
 from pathlib import Path
 
 from . import audio
@@ -59,8 +62,16 @@ def main() -> None:
             except Exception as exc:        # no speaker / bad wav must not kill the listener
                 print("playback failed:", exc)
 
+    speaker = None
+    if args.play:
+        try:
+            speaker = audio.SpeakerStream().start()      # plays incoming live-call audio
+        except Exception as exc:
+            print("speaker unavailable (call audio will not play):", exc)
+    on_audio = speaker.feed if speaker else (lambda pcm: None)
+
     node = Node(me, peer, listen_port=args.listen_port, inbox=args.inbox, on_message=on_message,
-                mode=mode, passphrase=args.passphrase)
+                on_audio=on_audio, mode=mode, passphrase=args.passphrase)
     node.start()
     labels = {WEAK_RSA: "weak RSA-256 + AES-128 (breakable)", AES_ONLY: "AES-only (1 layer)",
               FULL: "full (3 layers)"}
@@ -82,6 +93,26 @@ def main() -> None:
             cmd = parts[0].lower()
             if cmd == "q":
                 break
+            elif cmd == "call":
+                secs = float(parts[1]) if len(parts) > 1 else 15.0
+                try:
+                    mic = audio.MicStream().start()
+                except Exception as exc:
+                    print("microphone unavailable:", exc)
+                    continue
+                stop = threading.Event()
+                print(f"calling {args.peer_host}:{args.peer_port} for {secs:.0f} s - speak now "
+                      "(Ctrl-C to hang up early)")
+                t = threading.Thread(target=lambda: node.stream_call(
+                    args.peer_host, args.peer_port, mic.read, stop_event=stop,
+                    on_stat=None), daemon=True)
+                t.start()
+                try:
+                    time.sleep(secs)
+                except KeyboardInterrupt:
+                    pass
+                stop.set(); mic.stop(); t.join(timeout=5)
+                print("call ended")
             elif cmd == "r":
                 secs = float(parts[1]) if len(parts) > 1 else 60.0
                 print(f"recording {secs:.0f} s ... speak now")
@@ -91,10 +122,12 @@ def main() -> None:
             elif cmd == "t":
                 send(audio.make_test_wav(2.0))
             else:
-                print("unknown command (r / f <file> / t / q)")
+                print("unknown command (call [sec] / r [sec] / f <file> / t / q)")
     except (EOFError, KeyboardInterrupt):
         pass
     finally:
+        if speaker:
+            speaker.stop()
         node.stop()
         sys.exit(0)
 

@@ -18,7 +18,7 @@ from .crypto_layers import (SALT_LEN, AesOnlyReceiver, AesOnlySender, CryptoErro
                             IntegrityError, ReplayError, SecureReceiver,
                             SecureSender, accept_handshake, create_handshake,
                             derive_key_from_passphrase)
-from .protocol import (AES_HELLO, CHALLENGE, HANDSHAKE, MESSAGE, WEAK_HELLO,
+from .protocol import (AES_HELLO, AUDIO, CHALLENGE, HANDSHAKE, MESSAGE, WEAK_HELLO,
                        WEAK_WRAP, ConnectionClosed, ProtocolError, read_frame,
                        write_frame)
 
@@ -34,6 +34,7 @@ class Node:
                  listen_port: int = 12347, inbox: str | Path = "inbox",
                  on_message: Callable[[Path, bytes], None] | None = None,
                  on_event: Callable[[str], None] | None = None,
+                 on_audio: Callable[[bytes], None] | None = None,
                  mode: str = FULL, passphrase: str = "", weak_bits: int = 256,
                  weak_close: bool = False):
         self._private = my_private
@@ -46,6 +47,8 @@ class Node:
         self._inbox = Path(inbox)
         self._on_message = on_message or (lambda path, data: None)
         self._on_event = on_event or (lambda text: print(text, flush=True))
+        # called with each decrypted PCM chunk of an incoming live call:
+        self._on_audio = on_audio or (lambda pcm: None)
         self._sock: socket.socket | None = None
         self._stop = threading.Event()
         self._counter = 0
@@ -112,13 +115,27 @@ class Node:
                         self._on_event(f"AES-only session with {who} (1-layer mode, no integrity check)")
                     else:
                         raise ProtocolError("expected HANDSHAKE or AES_HELLO frame")
+                in_call, chunks = False, 0
                 while True:
                     try:
                         ftype, payload = read_frame(conn)
                     except ConnectionClosed:
                         break
+                    if ftype == AUDIO:                             # live call: one PCM chunk
+                        if not in_call:
+                            in_call = True
+                            self._on_event(f"call started from {who}")
+                        try:
+                            pcm = receiver.decrypt(payload)
+                        except (IntegrityError, ReplayError) as exc:
+                            self._on_event(f"REJECTED audio chunk from {who}: "
+                                           f"{type(exc).__name__}: {exc}")
+                            continue
+                        chunks += 1
+                        self._on_audio(pcm)
+                        continue
                     if ftype != MESSAGE:
-                        raise ProtocolError("expected MESSAGE frame")
+                        raise ProtocolError("expected MESSAGE or AUDIO frame")
                     try:
                         data = receiver.decrypt(payload)
                     except (IntegrityError, ReplayError) as exc:   # drop packet, keep session
@@ -128,6 +145,9 @@ class Node:
                     path = self._save(data)
                     self._on_event(f"received {len(data)} bytes from {who} -> {path}")
                     self._on_message(path, data)
+                if in_call:
+                    secs = chunks * 0.02
+                    self._on_event(f"call ended from {who} ({chunks} chunks, ~{secs:.0f} s of audio)")
             except CryptoError as exc:
                 self._on_event(f"REJECTED handshake from {who}: {type(exc).__name__}: {exc}")
             except (ProtocolError, OSError) as exc:
@@ -142,24 +162,62 @@ class Node:
         return path
 
     # -------------------------------------------------------------- sending
+    def _client_handshake(self, s: socket.socket):
+        """Run the right handshake for this node's mode; return an encryptor
+        (AesOnlySender or SecureSender) ready to encrypt MESSAGE/AUDIO frames."""
+        ftype, first = read_frame(s)
+        if ftype == WEAK_HELLO:                               # weak RSA-256 proof of concept
+            n, e = weakrsa.deserialize_public(first)
+            aes_key = os.urandom(weakrsa.AES128_KEY_LEN)
+            write_frame(s, WEAK_WRAP, weakrsa.wrap(aes_key, n, e))
+            return AesOnlySender(aes_key)
+        if ftype != CHALLENGE:
+            raise ProtocolError("expected CHALLENGE or WEAK_HELLO frame")
+        if self.mode == AES_ONLY:                             # single layer: AES only
+            salt = os.urandom(SALT_LEN)
+            key = derive_key_from_passphrase(self.passphrase, salt)
+            write_frame(s, AES_HELLO, salt)
+            return AesOnlySender(key)
+        keys, hs = create_handshake(self._private, self._peer_public, first)  # full 3 layers
+        write_frame(s, HANDSHAKE, hs)
+        return SecureSender(keys)
+
     def send(self, host: str, port: int, data: bytes, timeout: float = 15.0) -> None:
-        """Connect, run the handshake, send one encrypted message."""
+        """Connect, run the handshake, send one encrypted message (a whole .wav)."""
         with socket.create_connection((host, port), timeout=timeout) as s:
             s.settimeout(60)
-            ftype, first = read_frame(s)
-            if ftype == WEAK_HELLO:                           # weak RSA-256 proof of concept
-                n, e = weakrsa.deserialize_public(first)
-                aes_key = os.urandom(weakrsa.AES128_KEY_LEN)
-                write_frame(s, WEAK_WRAP, weakrsa.wrap(aes_key, n, e))
-                write_frame(s, MESSAGE, AesOnlySender(aes_key).encrypt(data))
-            elif ftype != CHALLENGE:
-                raise ProtocolError("expected CHALLENGE or WEAK_HELLO frame")
-            elif self.mode == AES_ONLY:                       # single layer: AES only
-                salt = os.urandom(SALT_LEN)
-                key = derive_key_from_passphrase(self.passphrase, salt)
-                write_frame(s, AES_HELLO, salt)
-                write_frame(s, MESSAGE, AesOnlySender(key).encrypt(data))
-            else:                                             # full three layers
-                keys, hs = create_handshake(self._private, self._peer_public, first)
-                write_frame(s, HANDSHAKE, hs)
-                write_frame(s, MESSAGE, SecureSender(keys).encrypt(data))
+            sender = self._client_handshake(s)
+            write_frame(s, MESSAGE, sender.encrypt(data))
+
+    def stream_call(self, host: str, port: int,
+                    chunk_source: Callable[[], bytes],
+                    stop_event: "threading.Event | None" = None,
+                    on_stat: Callable[[int, int], None] | None = None,
+                    timeout: float = 15.0) -> int:
+        """Place a live call: handshake once, then stream encrypted PCM chunks.
+
+        ``chunk_source()`` is called repeatedly; it returns the next PCM chunk
+        (blocking for roughly one chunk's worth of time) or ``b""`` to hang up.
+        Each chunk is encrypted and sent as its own AUDIO frame.  Returns the
+        number of chunks sent.  Used by the GUI (microphone) and the tests.
+        """
+        stop_event = stop_event or threading.Event()
+        sent = 0
+        with socket.create_connection((host, port), timeout=timeout) as s:
+            s.settimeout(60)
+            sender = self._client_handshake(s)
+            self._on_event(f"call connected to {host}:{port}")
+            while not stop_event.is_set():
+                pcm = chunk_source()
+                if not pcm:
+                    break
+                write_frame(s, AUDIO, sender.encrypt(pcm))
+                sent += 1
+                if on_stat:
+                    on_stat(sent, len(pcm))
+            try:
+                s.shutdown(socket.SHUT_WR)
+            except OSError:
+                pass
+        self._on_event(f"call ended ({sent} chunks sent)")
+        return sent

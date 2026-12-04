@@ -72,7 +72,7 @@ const sci = (x) => { const [m, e] = x.toExponential(1).split("e"); return [m, Nu
   pres.addSection({ title: "Opening" });
   let s = pres.addSlide({ masterName: "TITLE_DARK", sectionTitle: "Opening" });
   s.addText("SecureVoice", { placeholder: "title" });
-  s.addText("Three-layer cryptography for voice messages, and attacking it from the middle", { placeholder: "body" });
+  s.addText("A real-time encrypted voice call — and breaking it from the middle", { placeholder: "body" });
   text(s, [
     { text: "Marwan Ismail  ·  [Partner Name]", options: { bold: true, color: C.background1, fontSize: 18, breakLine: true } },
     { text: "Faculty of Computer Science, October University for Modern Sciences and Arts (MSA)", options: { color: "CADCFC", fontSize: 14, breakLine: true } },
@@ -81,32 +81,32 @@ const sci = (x) => { const [m, e] = x.toExponential(1).split("e"); return [m, Nu
   ], { x: 0.8, y: 5.0, w: 8.5, h: 1.6 });
   s.addShape(pres.shapes.OVAL, { x: 9.8, y: 2.0, w: 2.6, h: 2.6, fill: { color: "16283F" }, line: { color: HEX.teal, width: 2 }, objectName: "lock circle" });
   s.addImage({ data: ic.lockBig, x: 10.45, y: 2.65, w: 1.3, h: 1.3, altText: "lock", objectName: "lock icon" });
-  s.addNotes("Introduce the team and the project: a voice-message system protected by three cryptographic layers, attacked by a third laptop acting as man in the middle.");
+  s.addNotes("Introduce the team and the project: two laptops hold a live, encrypted voice call; a third laptop (the man in the middle) auto-detects them, captures the call, and breaks a deliberately weak RSA key to replay it.");
 
   // 2 ---------------------------------------------------------------- problem + contents
   pres.addSection({ title: "Problem and design" });
   s = pres.addSlide({ masterName: "CONTENT", sectionTitle: "Problem and design" });
-  s.addText("Anyone on the network path can listen, change or fake a voice message", { placeholder: "title" });
+  s.addText("Anyone on the network path can listen to a live call — if the key is weak", { placeholder: "title" });
   card(s, 0.6, 1.5, 6.6, 5.1, "problem card");
   circle(s, 0.95, 1.85, ic.user, HEX.coral, 0.6, "attacker icon");
   text(s, "Problem identification", { x: 1.75, y: 1.95, w: 5, h: 0.45, fontSize: 20, bold: true, color: C.text1 });
   text(s, bullets([
-    "Voice travels over shared Wi-Fi and hotspots, where a man in the middle (MITM) sees every packet.",
-    "Encryption alone hides content but does not stop modification, replay or forged keys.",
-    "Goal: protect a one-minute voice message in both directions with three algorithms in sequential layers, then attack it from a third laptop.",
+    "A real-time voice call travels over a shared hotspot, where a man in the middle (MITM) sees every packet.",
+    "A strong cipher is only as safe as the key that delivers it: a tiny RSA key nullifies AES.",
+    "This build streams a live AES-128 call whose key is wrapped by a deliberately weak 256-bit RSA key — so the MITM can factor it and listen in.",
   ]), { x: 1.0, y: 2.75, w: 5.9, h: 3.6, fontSize: 16 });
   card(s, 7.5, 1.5, 5.2, 5.1, "contents card", HEX.white);
   s.addShape(pres.shapes.ROUNDED_RECTANGLE, { x: 7.5, y: 1.5, w: 5.2, h: 5.1, rectRadius: 0.12, fill: { color: HEX.white }, line: { color: HEX.line, width: 1 }, objectName: "contents border" });
   circle(s, 7.85, 1.85, ic.list, HEX.navy, 0.6, "contents icon");
   text(s, "Contents", { x: 8.65, y: 1.95, w: 3.5, h: 0.45, fontSize: 20, bold: true, color: C.text1 });
-  const toc = ["Three-layer model", "Mathematical model", "Architecture", "Passive attack", "Brute force", "Active attacks", "Tests and results", "Conclusion and future work"];
+  const toc = ["Secure baseline (3 layers)", "Real-time call protocol", "Weak RSA-256 + AES-128", "Architecture & auto-detect", "Breaking the key (yafu)", "Tests and results", "Conclusion and future work"];
   text(s, toc.map((t, i) => ({ text: `${i + 1}   ${t}`, options: { breakLine: i < toc.length - 1, paraSpaceAfter: 6 } })),
     { x: 8.0, y: 2.75, w: 4.4, h: 3.6, fontSize: 16 });
   s.addNotes("The problem: a shared network lets an attacker read, change, replay or forge traffic. Encryption alone is not enough, which is why the design uses three layers with different jobs.");
 
   // 3 ---------------------------------------------------------------- three layers
   s = pres.addSlide({ masterName: "CONTENT", sectionTitle: "Problem and design" });
-  s.addText("Three layers, and each one stops a different attack", { placeholder: "title" });
+  s.addText("Secure baseline: three layers, each stopping a different attack", { placeholder: "title" });
   const layers = [
     [ic.key, HEX.navy, "1  RSA-2048", "OAEP key transport + PSS signature", "Delivers fresh AES and HMAC keys for every connection and proves who sent them.", "Stops: key theft, key substitution, session replay"],
     [ic.lock, HEX.teal, "2  AES-256-CBC", "random 16-byte IV per packet", "Encrypts the voice so the attacker only sees random-looking bytes.", "Stops: eavesdropping, statistical and pattern analysis"],
@@ -121,7 +121,7 @@ const sci = (x) => { const [m, e] = x.toExponential(1).split("e"); return [m, Nu
     text(s, body, { x: x + 0.35, y: 3.9, w: 3.2, h: 1.4, fontSize: 15 });
     text(s, stops, { x: x + 0.35, y: 5.45, w: 3.2, h: 0.9, fontSize: 14, bold: true, color: col });
   });
-  s.addNotes("Layer 1 handles keys and identity, layer 2 secrecy, layer 3 integrity and freshness. Encrypt-then-MAC is the order proven secure by Bellare and Namprempre.");
+  s.addNotes("This is the secure design the project keeps as a baseline: layer 1 keys and identity, layer 2 secrecy, layer 3 integrity and freshness (encrypt-then-MAC, Bellare and Namprempre). The breakable build shown later strips this down to one weak RSA key over AES-128 to demonstrate the attack.");
 
   // 4 ---------------------------------------------------------------- math model
   s = pres.addSlide({ masterName: "CONTENT", sectionTitle: "Problem and design" });
@@ -149,19 +149,41 @@ const sci = (x) => { const [m, e] = x.toExponential(1).split("e"); return [m, Nu
 
   // 5 ---------------------------------------------------------------- architecture
   s = pres.addSlide({ masterName: "CONTENT", sectionTitle: "Problem and design" });
-  s.addText("Architecture: three laptops, with the attacker in the middle", { placeholder: "title" });
+  s.addText("Architecture: three laptops on a hotspot, attacker auto-detected", { placeholder: "title" });
   img(s, F("architecture.png"), 0.6, 1.5, 8.3, "Three-laptop architecture and protocol");
   card(s, 9.25, 1.5, 3.45, 5.1, "network notes card");
   text(s, [
     { text: "Network setup", options: { bold: true, color: C.text1, fontSize: 18, breakLine: true, paraSpaceAfter: 10 } },
     ...bullets([
-      "TCP sockets, port 12347; MITM relays 12348 back",
-      "Each laptop listens and sends in separate threads: full duplex",
-      "Every connection: own challenge, own session keys",
+      "Live call: mic captured in 20 ms chunks, each encrypted and streamed as its own frame",
+      "TCP sockets, port 12347; MITM relays 12348 back; full duplex",
+      "MITM auto-detects both laptops by ARP (only 3 devices on the hotspot)",
       "Python 3 app shipped as one .exe: no installs on the laptops",
-    ], { fontSize: 14 }),
-  ], { x: 9.5, y: 1.75, w: 3.0, h: 4.7, fontSize: 14 });
-  s.addNotes("Both endpoints send to the MITM laptop. It forwards port 12347 to Laptop 3 and port 12348 to Laptop 1, so it sees and can attack both directions.");
+    ], { fontSize: 13 }),
+  ], { x: 9.5, y: 1.75, w: 3.0, h: 4.7, fontSize: 13 });
+  s.addNotes("Both endpoints connect to the MITM laptop, which forwards each to the other and records the whole call. On the hotspot the MITM finds the two laptops automatically with an ARP scan, so no IP addresses are typed.");
+
+  // 5b --------------------------------------------------------------- breakable build
+  s = pres.addSlide({ masterName: "CONTENT", sectionTitle: "Problem and design" });
+  s.addText("The breakable build: weak RSA-256 wrapping AES-128", { placeholder: "title" });
+  const steps = [
+    [ic.key, HEX.navy, "Key exchange", "The receiver makes a fresh 256-bit RSA key (n, e); the sender wraps a random AES-128 key with PKCS#1 v1.5 and sends it."],
+    [ic.wave, HEX.teal, "The live call", "Each 20 ms microphone chunk is AES-128-CBC encrypted with a fresh IV and streamed. No HMAC, no signature."],
+    [ic.user, HEX.coral, "Why it breaks", "256-bit n is factorable on a laptop (yafu, or Fermat for close primes): recover d, unwrap the AES key, decrypt every chunk."],
+  ];
+  steps.forEach(([im, col, h, body], i) => {
+    const x = 0.6 + i * 4.1;
+    card(s, x, 1.55, 3.85, 4.2, `step ${i + 1} card`);
+    circle(s, x + 0.35, 1.9, im, col, 0.75, `step ${i + 1} icon`);
+    text(s, h, { x: x + 0.35, y: 2.85, w: 3.2, h: 0.5, fontSize: 20, bold: true, color: C.text1, fontFace: "Cambria" });
+    text(s, body, { x: x + 0.35, y: 3.45, w: 3.2, h: 2.0, fontSize: 15 });
+  });
+  card(s, 0.6, 6.0, 12.1, 0.75, "aes note card", HEX.navy);
+  text(s, [
+    { text: "AES-128 itself is never broken.  ", options: { bold: true, color: "5EEAD4" } },
+    { text: "The 256-bit RSA key is the deliberate flaw — orders of magnitude below the 2048-bit minimum of real systems.", options: { color: "E2E8F0" } },
+  ], { x: 0.9, y: 6.17, w: 11.5, h: 0.5, fontSize: 14, valign: "middle" });
+  s.addNotes("This is what the running app does. AES-128 is strong, so the attacker does not touch it; instead it factors the tiny RSA modulus that wraps the AES key. A 256-bit modulus holds a 16-byte AES-128 key under PKCS#1 v1.5 but is far too small to be secure.");
 
   // 6 ---------------------------------------------------------------- passive
   pres.addSection({ title: "Cryptanalysis" });
@@ -209,7 +231,7 @@ const sci = (x) => { const [m, e] = x.toExponential(1).split("e"); return [m, Nu
 
   // 8 ---------------------------------------------------------------- active attacks
   s = pres.addSlide({ masterName: "CONTENT", sectionTitle: "Cryptanalysis" });
-  s.addText("Active attacks: every forgery is rejected before decryption", { placeholder: "title" });
+  s.addText("Active attacks: the secure baseline rejects every forgery", { placeholder: "title" });
   const gifH = img(s, F("tamper_demo.gif"), 0.6, 2.3, 6.0, "Animation: tampered packet rejected by HMAC");
   text(s, "Live demo animation: a relayed packet is accepted, a packet with 1 flipped bit is rejected.", { x: 0.6, y: 2.3 + gifH + 0.15, w: 6.0, h: 0.6, fontSize: 12, italic: true, color: C.accent5 });
   const head = (t) => ({ text: t, options: { bold: true, color: HEX.white, fill: { color: HEX.navy }, fontSize: 14 } });
@@ -219,13 +241,13 @@ const sci = (x) => { const [m, e] = x.toExponential(1).split("e"); return [m, Nu
     ...rows.map((r, i) => r.map((c, j) => ({ text: c, options: { fontSize: 14, color: j === 2 ? (i === 5 ? HEX.coral : HEX.teal) : HEX.slate, bold: j === 2,
       fill: { color: i % 2 ? HEX.white : HEX.tint } } })))],
   { x: 6.95, y: 1.6, w: 5.75, colW: [2.1, 1.85, 1.8], rowH: 0.55, border: { type: "none" }, margin: 0.08, valign: "middle", objectName: "attacks table" });
-  s.addNotes("Show the MITM GUI switching modes. Tamper, replay and inject are caught by layer 3; key swap and session replay by layer 1. Dropping packets is a denial of service that no cipher can prevent.");
+  s.addNotes("These rejections are the secure baseline's layer-3 and layer-1 protections. The breakable build has none of them: with no HMAC, tampering and injection are played as noise and dropping silences the call undetected — and the MITM also fully decrypts the audio. That contrast is the whole point.");
 
   // 9 ---------------------------------------------------------------- tests
   pres.addSection({ title: "Results" });
   s = pres.addSlide({ masterName: "CONTENT", sectionTitle: "Results" });
-  s.addText("Testing: 47 automated tests pass, plus the 3-laptop acceptance test", { placeholder: "title" });
-  s.addChart(pres.charts.BAR, [{ name: "Test cases", labels: ["Crypto unit", "Cryptanalysis unit", "2-node network", "3-node MITM"], values: [18, 9, 9, 11] }], {
+  s.addText("Testing: 68 automated tests pass, plus the 3-laptop acceptance test", { placeholder: "title" });
+  s.addChart(pres.charts.BAR, [{ name: "Test cases", labels: ["Crypto unit", "Cryptanalysis", "Weak RSA", "AES-only", "2-node net", "3-node MITM", "Live call"], values: [18, 9, 8, 8, 9, 11, 5] }], {
     x: 0.6, y: 1.5, w: 6.4, h: 4.9, barDir: "bar", chartColors: [HEX.teal], showLegend: false,
     showTitle: true, title: "Test cases by suite (all passing)", titleFontSize: 14, titleColor: HEX.navy, titleFontFace: "+mn-lt",
     showValue: true, dataLabelPosition: "outEnd", dataLabelColor: HEX.slate, dataLabelFontSize: 13, dataLabelFontFace: "+mn-lt",
@@ -233,7 +255,7 @@ const sci = (x) => { const [m, e] = x.toExponential(1).split("e"); return [m, Nu
     valGridLine: { style: "none" }, catGridLine: { style: "none" }, barGapWidthPct: 60,
   });
   const tm = R.timing_ms;
-  [["27 + 20", "unit + integration tests"], [`${tm.aes_hmac_encrypt_60s} ms`, "to encrypt + tag 60 s of voice"], [`${tm.rsa_handshake_create} ms`, "RSA handshake per connection"]]
+  [["68 / 68", "automated tests passing"], ["5", "live-call streaming tests"], ["17 / 17", "self-test checks on each laptop"]]
     .forEach(([n, l], i) => {
       const x = 7.4 + (i % 2) * 2.7, y = 1.5 + Math.floor(i / 2) * 1.45;
       card(s, x, y, 2.5, 1.25, `test stat ${i + 1}`);
@@ -245,27 +267,28 @@ const sci = (x) => { const [m, e] = x.toExponential(1).split("e"); return [m, Nu
   circle(s, 7.65, 4.7, ic.check, HEX.navy, 0.5, "uat icon");
   text(s, [
     { text: "User acceptance test (3 laptops)", options: { bold: true, color: C.text1, breakLine: true, paraSpaceAfter: 4 } },
-    { text: "60 s voice in both directions through the MITM, every attack mode: [add live results]" },
-  ], { x: 8.35, y: 4.7, w: 4.15, h: 1.55, fontSize: 14 });
-  s.addNotes("Unit tests cover each layer and each tampered field. Integration tests run real sockets, including a three-node source-MITM-destination test of every attack mode. Fill in the live result from the demo.");
+    { text: "Live call in both directions through the MITM; it auto-detects the laptops and decrypts the call: [add live results]" },
+  ], { x: 8.35, y: 4.7, w: 4.15, h: 1.55, fontSize: 13 });
+  s.addNotes("Unit tests cover each layer, the weak-RSA module and the cryptanalysis. Integration tests run real sockets, including a three-node test and a live-call suite where the MITM reassembles the captured call byte-for-byte. The built-in self-test runs a full call on each laptop. Fill in the live result from the demo.");
 
   // 10 --------------------------------------------------------------- conclusion
   s = pres.addSlide({ masterName: "TITLE_DARK", sectionTitle: "Results" });
   text(s, "Conclusion and future work", { x: 0.6, y: 0.45, w: 12, h: 0.8, fontSize: 36, bold: true, color: C.background1, fontFace: "Cambria" });
   text(s, [
     { text: "Conclusion", options: { bold: true, color: "5EEAD4", fontSize: 18, breakLine: true, paraSpaceAfter: 6 } },
-    ...bullets(["Three layers give secrecy, integrity, authenticity and replay protection", "Passive analysis finds no structure; brute force is infeasible", "Every active forgery is rejected; only metadata and availability are exposed"], { color: "E2E8F0", fontSize: 15 }, true),
+    ...bullets(["A strong cipher is only as safe as the key that delivers it", "AES-128 stays unbroken; the MITM factors the 256-bit RSA key and replays the whole live call", "The secure three-layer baseline resists the same passive and active attacks"], { color: "E2E8F0", fontSize: 15 }, true),
     { text: "Future work", options: { bold: true, color: "5EEAD4", fontSize: 18, breakLine: true, paraSpaceAfter: 6, paraSpaceBefore: 14 } },
-    ...bullets(["ECDHE keys for forward secrecy", "AES-GCM authenticated encryption", "Real-time streaming (SRTP-style, UDP)", "One-to-many broadcast"], { color: "E2E8F0", fontSize: 15 }),
+    ...bullets(["Put the secure baseline on the live-call path", "ECDHE keys for forward secrecy; AES-GCM", "Stream over UDP in the style of SRTP", "One-to-many broadcast"], { color: "E2E8F0", fontSize: 15 }),
   ], { x: 0.6, y: 1.5, w: 6.2, h: 5.0 });
   text(s, [
     { text: "References", options: { bold: true, color: "5EEAD4", fontSize: 16, breakLine: true, paraSpaceAfter: 6 } },
-    ...["[1] Conti, Dragoni, Lesyk, A survey of MITM attacks, IEEE Commun. Surveys Tuts., 2016",
-      "[2] Pekerti et al., Secure end-to-end voice communication review, IEEE Access, 2024",
-      "[3] Radmand, Talevski, Impact of encryption on QoS in VoIP, IEEE PASSAT, 2010",
-      "[4] Son, Nahm, Kim, VoIP encryption module (AES + RSA), Multimedia Tools Appl., 2013",
-      "[5] Bellare, Namprempre, Authenticated encryption, ASIACRYPT 2000",
-      "[6] FIPS 197 (AES); RFC 8017 (RSA); RFC 2104 (HMAC); RFC 3711 (SRTP)"]
+    ...["[1] Fereidouni, Fadeitcheva, Zalai, IoT and man-in-the-middle attacks, Security and Privacy 8(2), 2025",
+      "[2] ClearlyIP, VoIP encryption protocols: SRTP, ZRTP, DTLS-SRTP, SIP-TLS, 2025",
+      "[3] Enable Security, VoIP eavesdropping: threats and defense tactics, 2025",
+      "[4] Nikzad, Atas, When RSA fails: prime selection vulnerabilities, arXiv:2512.22720, 2025",
+      "[5] Trail of Bits, Factoring 'short-sleeve' RSA keys with polynomials, 2026",
+      "[6] Wikipedia, Integer factorization records, 2025; Bellare & Namprempre, ASIACRYPT 2000",
+      "[7] FIPS 197 (AES); RFC 8017 (PKCS#1 / RSA); RFC 3711 (SRTP)"]
       .map((r, i, a) => ({ text: r, options: { color: "CBD5E1", fontSize: 11, breakLine: i < a.length - 1, paraSpaceAfter: 5 } })),
   ], { x: 7.2, y: 1.5, w: 5.5, h: 3.9 });
   text(s, [{ text: "Acknowledgment: ", options: { bold: true, color: "5EEAD4" } }, { text: "thanks to the CS 401 instructors at MSA University. Questions?", options: { color: "E2E8F0" } }],

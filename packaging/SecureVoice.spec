@@ -40,7 +40,7 @@ if sys.platform == "darwin":
     exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="SecureVoice", console=False, icon=icon)
     coll = COLLECT(exe, a.binaries, a.datas, name="SecureVoice")
     app = BUNDLE(coll, name="SecureVoice.app", icon=icon, bundle_identifier="edu.msa.securevoice",
-                 info_plist={"NSMicrophoneUsageDescription": "SecureVoice records the voice message you send.",
+                 info_plist={"NSMicrophoneUsageDescription": "SecureVoice streams your microphone during a live call.",
                              "NSHighResolutionCapable": True})
 else:
     exe = EXE(pyz, a.scripts, a.binaries, a.datas, [], name="SecureVoice", console=False, icon=icon,

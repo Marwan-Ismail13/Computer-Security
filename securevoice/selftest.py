@@ -120,6 +120,43 @@ def run() -> tuple[bool, list[str]]:
     except Exception as exc:
         check("weak-RSA mode", False, repr(exc))
 
+    # ---- live call: stream chunks L1 -> MITM -> L3, then the MITM reassembles it
+    try:
+        from .node import WEAK_RSA
+        from .audio import CHUNK_BYTES, pcm_to_wav
+        heard = []
+        cr = Node(None, None, "127.0.0.1", 0, tmp / "cin3", on_audio=lambda pcm: heard.append(pcm),
+                  on_event=lambda e: None, mode=WEAK_RSA, weak_close=True)
+        ct_ = Node(None, None, "127.0.0.1", 0, tmp / "cin1", on_event=lambda e: None,
+                   mode=WEAK_RSA, weak_close=True)
+        cr.start(); ct_.start()
+        cm = MITM([Route("L1->L3", 0, "127.0.0.1", cr.port)], bind_host="127.0.0.1",
+                  capture_dir=tmp / "ccap", on_event=lambda e: None)
+        cm.start()
+        chunks = [bytes([i % 256]) * CHUNK_BYTES for i in range(25)]      # ~0.5 s of "audio"
+        it = iter(chunks)
+        sent = ct_.stream_call("127.0.0.1", cm.routes[0].port,
+                               lambda: next(it, b""))
+        check("live call: receiver plays every streamed chunk",
+              wait(lambda: len(heard) == len(chunks)) and heard == chunks,
+              f"{sent} chunks streamed")
+        info = cm.decrypt_last_weak_session(lambda t: None)
+        check("MITM reassembles the whole call from captured chunks",
+              info["wav"] == pcm_to_wav(b"".join(chunks)) and info["chunks"] == len(chunks),
+              f"{info['duration']:.2f} s rebuilt")
+        cm.stop(); cr.stop(); ct_.stop()
+    except Exception as exc:
+        check("live call mode", False, repr(exc))
+
+    # ---- auto IP discovery runs without crashing (finds nothing on a dev box, that's fine)
+    try:
+        from .mitm import discover_lan_peers
+        peers, dinfo = discover_lan_peers()
+        check("auto IP discovery runs", isinstance(peers, list) and "own" in dinfo,
+              f"own={dinfo.get('own')}, found {len(peers)}")
+    except Exception as exc:
+        check("auto IP discovery runs", False, repr(exc))
+
     try:
         import sounddevice as sd
         devs = sd.query_devices()
